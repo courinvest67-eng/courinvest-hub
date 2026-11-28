@@ -135,6 +135,8 @@ html[data-theme="light"] table th{color:var(--t2)}
 body.cv-painel-cliente .cv-theme-toggle{display:none!important}
 @keyframes cvSubir{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .cv-sobe{animation:cvSubir .5s ease both}
+/* v565: ponto "ao vivo" */
+.cv-vivo-pulso{animation:cvPulso 1.6s ease-in-out infinite}@keyframes cvPulso{0%,100%{opacity:1}50%{opacity:.35}}
 .cv-barra{height:8px;border-radius:99px;background:#0F766E;transition:width .8s ease}
 /* v551 — tabela de clientes / ações / checklist */
 .cv-cl-table tbody tr{transition:background .15s}
@@ -283,6 +285,7 @@ document.addEventListener("DOMContentLoaded", function() {
 </script>
 <script src="couri-core.js"></script>
 <script src="portal-core.js"></script>
+<script src="cotacoes-core.js"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -2151,14 +2154,176 @@ const cvFmtDMA=function(iso){if(!iso)return "";var p=String(iso).slice(0,10).spl
    Sem descrição de extrato, sem CPF, sem fee e sem dados de outro cliente. */
 function cvProjetarPortal(c){
   if(!window.PortalCore||!c)return null;
-  return window.PortalCore.projetarPortal(c,{
+  var doc=window.PortalCore.projetarPortal(c,{
     patrimonioTotal:cvPatCli(c),
     rent:cvRendMesCli(c),
     dadosAte:cvDadosAte(c),
     atualizadoEm:new Date().toISOString()
   });
+  return cvAnexarPosicoesVivas(doc,c);
 }
 window.cvProjetarPortal=cvProjetarPortal;
+/* ════════════ v565: CARTEIRA AO VIVO (global, multimercado, cotações com atraso) ════════════
+   Cálculo e busca em cotacoes-core.js (fontes grátis, sem chave). Total = saldo do Gorila + delta dos ativos cotados.
+   O painel recebe só as posições (nome, quantidade, preço e posição do Gorila). Nunca taxa ou fee da Courinvest. */
+function cvAnexarPosicoesVivas(doc,c){
+  if(!doc||!c||!window.CvCotacoes)return doc;
+  try{doc.posicoesVivas=window.CvCotacoes.posicoesParaPortal(c._ativosImport||[]);}catch(e){console.warn("[Cotações]",e);}
+  return doc;
+}
+function useCvPatrimonioVivo(posicoes,total,dadosAte){
+  const[cot,sCot]=useState(null);
+  const[tick,sTick]=useState(0);
+  var ok=!!(posicoes&&posicoes.itens&&posicoes.itens.length&&window.CvCotacoes);
+  var chave=ok?JSON.stringify(posicoes.itens.map(function(i){return (i.s||i.n)+":"+i.q;})):"";
+  useEffect(function(){
+    if(!ok)return;
+    var parar=window.CvCotacoes.assinar(posicoes,function(c){sCot(Object.assign({},c));});
+    var t=setInterval(function(){sTick(function(x){return x+1;});},30000);
+    return function(){parar();clearInterval(t);};
+  },[chave]);
+  return React.useMemo(function(){
+    if(!ok)return null;
+    var agora=Date.now();
+    var r=window.CvCotacoes.calcularVivo(posicoes,cot||{},total||0,{dadosAte:dadosAte||null,agora:agora});
+    r.carregando=!cot;
+    r.atualizadoEm=cot?cot.atualizadoEm:null;
+    r.textos=cot?window.CvCotacoes.textos(r,cot.atualizadoEm,agora):null;
+    return r;
+  },[cot,total,dadosAte,chave,tick]);
+}
+var CV_PAL_CLARO={card:"#fff",t1:"#111827",t2:"#374151",t3:"#6B7280",bdr:"#F3F4F6",suave:"#F9FAFB",acc:"#0F766E",verde:"#15803D",verdeF:"#ECFDF5",verm:"#B91C1C",vermF:"#FEF2F2",ambar:"#B45309",ambarF:"#FFFBEB",azul:"#0369A1",azulF:"#EFF6FF"};
+function cvPalHub(){return {card:T.card,t1:T.t1,t2:T.t2,t3:T.t3,bdr:T.bdr,suave:T.bg2,acc:T.gold,verde:T.green,verdeF:"rgba(34,197,94,0.12)",verm:T.red,vermF:"rgba(239,68,68,0.12)",ambar:T.orange,ambarF:"rgba(245,158,11,0.12)",azul:"#0369A1",azulF:"rgba(3,105,161,0.10)"};}
+var CV_CORES_GRUPO=["#0F766E","#0369A1","#7C3AED","#B45309","#BE123C","#4B5563","#0891B2","#65A30D","#9333EA","#CA8A04"];
+/* Linha "hoje" + rodapé + renda fixa. money() respeita o "Ocultar valores" do painel. */
+function CvLinhaVivo({vivo,money,dadosAte,pal}){
+  if(!vivo)return null;
+  var P=pal||CV_PAL_CLARO;var CC=window.CvCotacoes;var tx=vivo.textos;
+  var dm=dadosAte?String(dadosAte).slice(0,10).split("-").reverse().slice(0,2).join("/"):"";
+  return <div className="cv-vivo" style={{marginTop:10,display:"flex",flexDirection:"column",gap:5}}>
+    {tx&&<div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+      <span className="cv-vivo-hoje" style={{padding:"4px 10px",borderRadius:999,background:tx.positivo?P.verdeF:P.vermF,color:tx.positivo?P.verde:P.verm,fontWeight:800,fontSize:13}}>{tx.rotulo}: {(vivo.hoje>=0?"+":"−")+money(Math.abs(vivo.hoje))+" ("+CC.fmtPct(vivo.hojePct)+")"}</span>
+      {vivo.aberto&&<span title="Algum mercado aberto agora" style={{display:"inline-flex",alignItems:"center",gap:5,fontSize:11,fontWeight:800,color:P.verde}}><span className="cv-vivo-pulso" style={{width:7,height:7,borderRadius:99,background:P.verde}}/>AO VIVO</span>}
+    </div>}
+    {tx&&<div style={{fontSize:12,color:P.t3}}>{tx.rodape}</div>}
+    {vivo.carregando&&<div style={{fontSize:12,color:P.t3}}>Buscando cotações…</div>}
+    {!vivo.carregando&&!vivo.temCotacao&&vivo.cotaveis>0&&<div style={{fontSize:12,color:P.ambar}}>Cotações indisponíveis agora. Mostrando os valores do último fechamento da carteira.</div>}
+    {vivo.rf&&vivo.rf.valor>0&&<div style={{fontSize:12,color:P.t3,lineHeight:1.45}}>Renda fixa, fundos e caixa ({money(vivo.rf.valor)}): valores do dia útil anterior (D-1){dm?", posição de "+dm:""}{vivo.rf.diaEstimado>0?" · rendimento estimado de +"+money(vivo.rf.diaEstimado)+" por dia útil (pelo CDI)":""}</div>}
+  </div>;
+}
+var CV_STATUS={aovivo:{l:"Ao vivo",k:"verde"},fechado:{l:"Fechamento",k:"azul"},diario:{l:"D-1",k:"cinza"},estimado:{l:"D-1 + estimado",k:"ambar"}};
+/* Visão consolidada: total em reais, quebra por classe, país, moeda e instituição, variação do dia por posição. */
+function CvCarteiraAoVivo({vivo,money,pal,largo,consultor}){
+  const[vista,sVista]=useState("classe");
+  const[aberto,sAberto]=useState("");
+  if(!vivo||!vivo.itens||!vivo.itens.length)return null;
+  var P=pal||CV_PAL_CLARO;var CC=window.CvCotacoes;
+  var grupos=(vivo.grupos&&vivo.grupos[vista])||[];
+  var VISTAS=[{k:"classe",l:"Classe"},{k:"pais",l:"País"},{k:"moeda",l:"Moeda"},{k:"instituicao",l:"Instituição"}];
+  var cor=function(i){return CV_CORES_GRUPO[i%CV_CORES_GRUPO.length];};
+  var sinal=function(v){return (v>=0?"+":"−")+money(Math.abs(v));};
+  var corV=function(v){return v>0.004?P.verde:v<-0.004?P.verm:P.t3;};
+  var selo=function(st){var s=CV_STATUS[st]||CV_STATUS.diario;var bg={verde:P.verdeF,azul:P.azulF,ambar:P.ambarF,cinza:P.suave}[s.k];var fg={verde:P.verde,azul:P.azul,ambar:P.ambar,cinza:P.t3}[s.k];return <span style={{fontSize:10,fontWeight:800,padding:"2px 7px",borderRadius:99,background:bg,color:fg,whiteSpace:"nowrap"}}>{s.l}</span>;};
+  var nVivo=vivo.itens.filter(function(x){return x.status==="aovivo"||x.status==="fechado";}).length;
+  var resumo=[
+    {l:"Total em reais",v:money(vivo.total)},
+    {l:vivo.aberto?"Hoje":"Último pregão",v:vivo.temCotacao?sinal(vivo.hoje):"—",sub:vivo.temCotacao?CC.fmtPct(vivo.hojePct):"",c:vivo.temCotacao?corV(vivo.hoje):P.t3},
+    {l:"Cotado em mercado ("+nVivo+")",v:money(vivo.valorVivo)},
+    {l:"Diário · D-1",v:money(vivo.valorDiario)}
+  ];
+  return <div id="cv-carteira-vivo">
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+      <div>
+        <div style={{fontSize:16,fontWeight:800,color:P.t1}}>Sua carteira ao vivo</div>
+        <div style={{fontSize:12,color:P.t3,marginTop:2}}>{vivo.textos?vivo.textos.quando.replace(/^a/,"A"):vivo.carregando?"Buscando cotações…":"Valores do último fechamento da carteira"}{vivo.textos?" · atraso de até 15 min":""}</div>
+      </div>
+      <div role="tablist" style={{display:"flex",gap:4,background:P.suave,borderRadius:999,padding:3,flexWrap:"wrap"}}>
+        {VISTAS.map(function(o){var on=vista===o.k;return <button key={o.k} id={"cv-cv-"+o.k} role="tab" aria-selected={on} type="button" onClick={function(){sVista(o.k);sAberto("");}} style={{border:"none",borderRadius:999,padding:"6px 12px",fontSize:12,fontWeight:800,cursor:"pointer",background:on?P.card:"transparent",color:on?P.acc:P.t3,boxShadow:on?"0 1px 3px rgba(0,0,0,.08)":"none"}}>{o.l}</button>;})}
+      </div>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:largo?"repeat(4,1fr)":"repeat(2,1fr)",gap:8,margin:"12px 0"}}>
+      {resumo.map(function(m){return <div key={m.l} style={{background:P.suave,borderRadius:14,padding:"10px 12px",minWidth:0}}>
+        <div style={{fontSize:11,color:P.t3,fontWeight:700}}>{m.l}</div>
+        <div style={{fontSize:largo?16:14,fontWeight:800,color:m.c||P.t1,marginTop:3,fontFamily:"'JetBrains Mono',monospace",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{m.v}</div>
+        {m.sub&&<div style={{fontSize:11,fontWeight:700,color:m.c||P.t3,marginTop:1}}>{m.sub}</div>}
+      </div>;})}
+    </div>
+    <div style={{display:"flex",height:12,borderRadius:99,overflow:"hidden",background:P.bdr}}>
+      {grupos.map(function(g,i){return <div key={g.nome} title={g.nome+" "+g.pct+"%"} style={{width:g.pct+"%",background:cor(i)}}/>;})}
+    </div>
+    <div style={{marginTop:6}}>
+      {grupos.map(function(g,i){
+        var ab=aberto===g.nome;
+        return <div key={g.nome} style={{borderBottom:"1px solid "+P.bdr}}>
+          <button type="button" aria-expanded={ab} onClick={function(){sAberto(ab?"":g.nome);}} style={{display:"flex",width:"100%",justifyContent:"space-between",alignItems:"center",gap:8,background:"transparent",border:"none",padding:"11px 0",cursor:"pointer",font:"inherit",color:P.t1,textAlign:"left"}}>
+            <span style={{minWidth:0}}>
+              <span style={{display:"block",fontSize:14,fontWeight:800}}><span style={{display:"inline-block",width:9,height:9,borderRadius:99,background:cor(i),marginRight:7}}/>{g.nome}</span>
+              <span style={{display:"block",fontSize:12,color:P.t3,marginTop:2,marginLeft:16}}>{g.qtd} {g.qtd>1?"posições":"posição"} · {String(g.pct).replace(".",",")}%</span>
+            </span>
+            <span style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
+              <span style={{textAlign:"right"}}>
+                <span style={{display:"block",fontSize:14,fontWeight:800,fontFamily:"'JetBrains Mono',monospace"}}>{money(g.valor)}</span>
+                {Math.abs(g.hoje)>0.004&&<span style={{display:"block",fontSize:11,fontWeight:700,color:corV(g.hoje)}}>{sinal(g.hoje)} ({CC.fmtPct(g.hojePct)})</span>}
+              </span>
+              <span aria-hidden="true" style={{fontSize:11,color:P.t3,transform:ab?"rotate(180deg)":"none",transition:"transform .2s"}}>▼</span>
+            </span>
+          </button>
+          {ab&&<div className="cv-sobe" style={{padding:"2px 10px 8px",margin:"0 0 10px",background:P.suave,borderRadius:14}}>
+            {g.itens.map(function(x,j){
+              var det=x.precoOrig!=null?(x.q.toLocaleString("pt-BR",{maximumFractionDigits:x.q<10?4:0})+" × "+CC.fmtMoeda(x.precoOrig,x.moedaCot)):x.status==="estimado"&&x.diaEstimado>0?"rende cerca de +"+money(x.diaEstimado)+"/dia útil":"";
+              return <div key={j} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"9px 0",borderBottom:j<g.itens.length-1?"1px solid "+P.bdr:"none"}}>
+                <span style={{minWidth:0}}>
+                  <span style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}><span style={{fontSize:13,fontWeight:700,color:P.t1}}>{x.tk&&x.tk!==x.n?x.tk:x.n}</span>{selo(x.status)}</span>
+                  <span style={{display:"block",fontSize:11,color:P.t3,marginTop:2}}>{x.tk&&x.tk!==x.n?x.n+" · ":""}{vista!=="classe"?x.cl+" · ":""}{vista!=="pais"?x.pais+" · ":""}{vista!=="instituicao"?x.inst:""}</span>
+                  {det&&<span style={{display:"block",fontSize:11,color:P.t3,marginTop:1}}>{det}</span>}
+                </span>
+                <span style={{textAlign:"right",flexShrink:0}}>
+                  <span style={{display:"block",fontSize:13,fontWeight:800,fontFamily:"'JetBrains Mono',monospace",color:P.t1}}>{money(x.vivo)}</span>
+                  {(x.status==="aovivo"||x.status==="fechado")&&<span style={{display:"block",fontSize:11,fontWeight:700,color:corV(x.hoje)}}>{sinal(x.hoje)} ({CC.fmtPct(x.pct)})</span>}
+                </span>
+              </div>;
+            })}
+          </div>}
+        </div>;
+      })}
+    </div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:10,fontSize:11,color:P.t3}}>
+      {selo("aovivo")}<span>mercado aberto, até 15 min de atraso</span>
+      {selo("fechado")}<span>último fechamento</span>
+      {selo("diario")}<span>valor do dia útil anterior</span>
+      {selo("estimado")}<span>D-1 com rendimento do dia estimado</span>
+    </div>
+    <div style={{fontSize:11,color:P.t3,marginTop:6,lineHeight:1.45}}>Valores em outras moedas convertidos para reais pelo câmbio do momento. Valores informativos: o valor oficial é o da instituição onde o investimento está.</div>
+    {consultor&&vivo.problemas.length>0&&<div style={{marginTop:8,fontSize:11,color:P.ambar,lineHeight:1.5}}>Só para você: ficaram com o valor do Gorila {vivo.problemas.map(function(p){return p.tk+" ("+p.motivo+")";}).join(", ")}.</div>}
+  </div>;
+}
+/* Ficha do cliente no Hub: o mesmo painel, com o que ficou de fora e por quê. */
+function CvPatrimonioVivoHub({cliente,isMob}){
+  var c=cliente||{};
+  var posicoes=React.useMemo(function(){return window.CvCotacoes?window.CvCotacoes.posicoesParaPortal(c._ativosImport||[]):null;},[c._ativosImport]);
+  var total=cvPatCli(c);
+  var dadosAte=(cvDadosAte(c)||{}).iso||null;
+  var vivo=useCvPatrimonioVivo(posicoes,total,dadosAte);
+  if(!vivo||!vivo.cotaveis)return null;
+  var P=cvPalHub();
+  var dm=dadosAte?String(dadosAte).slice(0,10).split("-").reverse().slice(0,2).join("/"):"";
+  return <Cd style={{padding:16}} hov={false}>
+    <div id="cv-hub-vivo" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,flexWrap:"wrap",marginBottom:12}}>
+      <div style={{minWidth:0}}>
+        <div style={{fontSize:9,color:T.t3,fontWeight:600,letterSpacing:.5}}>PATRIMÔNIO AO VIVO · TODOS OS MERCADOS</div>
+        <div style={{fontSize:isMob?22:26,fontWeight:800,color:T.gold,marginTop:4,fontFamily:"'JetBrains Mono'"}}>{fm(vivo.total)}</div>
+        <CvLinhaVivo vivo={vivo} money={fm} dadosAte={dadosAte} pal={P}/>
+      </div>
+      {vivo.temCotacao&&<div style={{fontSize:11,color:T.t2,lineHeight:1.6,textAlign:isMob?"left":"right"}}>
+        <div>Gorila{dm?" ("+dm+")":""}: {fm(vivo.totalGorila)}</div>
+        <div>Desde a carteira: <span style={{color:vivo.delta>=0?T.green:T.red,fontWeight:700}}>{vivo.delta>=0?"+":"−"}{fm(Math.abs(vivo.delta))}</span></div>
+        <div>{vivo.cotados} de {vivo.cotaveis} ativos cotados · fontes: {Object.keys(vivo.fontes).join(", ")}</div>
+      </div>}
+    </div>
+    <CvCarteiraAoVivo vivo={vivo} money={fm} pal={P} largo={!isMob} consultor/>
+  </Cd>;
+}
+/* ════════════ FIM v565 ════════════ */
 /* Checklist "Próximas Ações": concluído persiste em localStorage por cliente+item. A chave ignora números
    (ex.: "sem contato há 95 dias" e "há 96 dias" = mesmo item), pra não "desconcluir" sozinho a cada dia. */
 const cvAcaoKey=function(cid,ti){return "cv_acao_done:"+cid+":"+String(ti||"").replace(/[0-9][0-9.,]*/g,"#").replace(/\s+/g," ").trim().slice(0,90);};
@@ -11382,6 +11547,8 @@ function PainelCliente(props){
   function money(v){return oculto?"R$ ••••":fm(v||0);}
   var fundo={minHeight:"100vh",background:"#E5E7EB",color:"#111827",fontFamily:"Outfit,system-ui,sans-serif"};
   var card={background:"#fff",borderRadius:22,padding:18,boxShadow:"0 8px 24px rgba(17,24,39,.05)"};
+  /* v565: patrimônio ao vivo — hook antes de qualquer return */
+  var vivoPortal=useCvPatrimonioVivo(doc&&doc.posicoesVivas||null,doc&&doc.patrimonio?doc.patrimonio.total:0,doc&&doc.patrimonio?doc.patrimonio.dadosAte:null);
   if(carregando)return <CvSplash/>;
   if(erro||!doc)return <div style={Object.assign({},fundo,{display:"flex",alignItems:"center",justifyContent:"center",padding:24})}>
     <div className="cv-sobe" style={Object.assign({},card,{maxWidth:420,width:"100%"})}>
@@ -11446,12 +11613,14 @@ function PainelCliente(props){
 
         <div className="cv-sobe" style={Object.assign({},card,{marginBottom:12,background:"linear-gradient(160deg,#fff,#F0FDFA)"})}>
           <div style={{fontSize:12,fontWeight:700,color:"#0F766E",letterSpacing:.3}}>Patrimônio</div>
-          <div style={{fontSize:largo?42:34,fontWeight:800,letterSpacing:-.5,marginTop:4,fontFamily:"'JetBrains Mono',monospace"}}>{money(pat.total||0)}</div>
+          <div style={{fontSize:largo?42:34,fontWeight:800,letterSpacing:-.5,marginTop:4,fontFamily:"'JetBrains Mono',monospace"}}>{money(vivoPortal?vivoPortal.total:(pat.total||0))}</div>
           <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:8}}>
             {pat.rentMesPct!=null?<span style={{padding:"4px 10px",borderRadius:999,background:pat.rentMesPct>=0?"#ECFDF5":"#FEF2F2",color:pat.rentMesPct>=0?"#15803D":"#B91C1C",fontWeight:800,fontSize:13}}>{pat.rentMesPct>=0?"+":""}{String(pat.rentMesPct).replace(".",",")}% no mês</span>:<span style={{fontSize:13,color:"#6B7280"}}>Variação do mês ainda não publicada.</span>}
             <span style={{fontSize:12,color:"#6B7280"}}>{pat.dadosAte?"Carteira até "+pat.dadosAte.split("-").reverse().join("/"):""}</span>
           </div>
+          <CvLinhaVivo vivo={vivoPortal} money={money} dadosAte={pat.dadosAte}/>
         </div>
+        {vivoPortal&&vivoPortal.cotaveis>0&&<div className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}><CvCarteiraAoVivo vivo={vivoPortal} money={money} largo={largo}/></div>}
 
         <div style={{display:"grid",gridTemplateColumns:largo?"1.15fr .85fr":"1fr",gap:12}}>
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
@@ -11556,7 +11725,7 @@ function PainelCliente(props){
               </div>;})}
             </div>
 
-            <div className="cv-sobe" style={card}>
+            <div className="cv-sobe" style={vivoPortal&&vivoPortal.cotaveis>0?Object.assign({},card,{display:"none"}):card}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:10}}>
                 <div style={{fontSize:16,fontWeight:800}}>Onde está investido</div>
                 <div role="tablist" style={{display:"flex",background:"#F3F4F6",borderRadius:999,padding:3}}>
@@ -19486,6 +19655,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
 
         return (
         <div style={{display:"grid",gridTemplateColumns:isMob?"1fr":"repeat(12,1fr)",gap:12}}>
+          {/* v565: patrimônio ao vivo (cotações com atraso) */}
+          {(isPat||temPatrimonio)&&<div style={{gridColumn:isMob?"1":"1/13"}}><CvPatrimonioVivoHub cliente={c} isMob={isMob}/></div>}
           {/* === LINHA 1: KPIs ADAPTATIVOS POR TIPO DE CLIENTE ===
               CLIENTE PATRIMÔNIO: Patrimônio · Rentabilidade do Mês · Resultado R$ · Receita Consultoria
               CLIENTE FINANCEIRA: Receita Mês · Despesas Mês · Tx. Poupança · Receita Consultoria
@@ -44691,7 +44862,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v564</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>No Rebalanceamento, escolha em quais classes vai o aporte (ex.: só Renda Variável). As outras classes ficam como estão. BDRs (ex.: MSFT34) agora têm grupo próprio em Renda Variável, separado de Ações.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v565</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -45033,7 +45204,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '564';
+  var SW_VERSION = '565';
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
