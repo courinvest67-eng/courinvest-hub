@@ -206,6 +206,14 @@ truth("painel inteiro sem a taxa", JSON.stringify(p2).indexOf("480") < 0 && !/co
 var hubIntacto = PC.calcularAporte(mTaxa2, 0);
 eq("hub segue com a taxa", hubIntacto.contasPrevistas, 580);
 
+/* v564: BDRs separados de Ações no portal (patrimônio por instituição) */
+truth("portal: MSFT34 é BDR", PC.ehBdr({ tp: "acao", tk: "MSFT34" }) && PC.ehBdr({ tp: "acao", tk: "M1TA34" }));
+truth("portal: PETR4 não é BDR", !PC.ehBdr({ tp: "acao", tk: "PETR4" }) && !PC.ehBdr({ tp: "fii", tk: "ABCD11" }));
+var instBdr = PC.instituicoesDeAtivos([{ tk: "AAAA3", nm: "AAAA3", tp: "acao", posR: 1000, inst: "Banco X" }, { tk: "QWER34", nm: "QWER34", tp: "acao", posR: 500, inst: "Banco X" }]);
+var clsBdr = {}; instBdr[0].ativos.forEach(function (x) { clsBdr[x.nome] = x.classe; });
+truth("portal: grupo BDRs", clsBdr.QWER34 === "Renda Variável · BDRs" && clsBdr.AAAA3 === "Renda Variável · Ações");
+truth("portal: BDR segue em Renda Variável", PC.alocacaoDeAtivos([{ tk: "QWER34", tp: "acao", posR: 10 }])[0].nome === "Renda Variável");
+
 if (falhas) {
   console.error(falhas + " falha(s)");
   process.exit(1);

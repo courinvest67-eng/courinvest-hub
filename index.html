@@ -2755,7 +2755,7 @@ const classifyMeuVista=function(desc,isReceita,learning){
   }
   return{macro:melhor.macro,conf:melhor.conf}
 };
-const TIPOS={acao:{l:"Ação BR",ir:15,ise:20000,nota:"Vendas mensais até R$ 20k são isentas (apenas swing trade). Day trade: 20% sem isenção."},fii:{l:"FII",ir:20,ise:0,nota:"Ganho de capital sempre tributado em 20%. Rendimentos mensais isentos para PF residente."},fiagro:{l:"FIAGRO",ir:20,ise:0,nota:"Mesma regra dos FIIs: 20% sobre ganho de capital, rendimentos isentos."},fip:{l:"FIP",ir:15,ise:0,nota:"15% sobre ganho de capital. Possível tributação na fonte conforme regulamento."},etf_br:{l:"ETF BR",ir:15,ise:0,nota:"Sem isenção de R$20k (diferente das ações). Sempre 15% sobre ganho."},bdr:{l:"BDR",ir:15,ise:0,nota:"Sem isenção (não considerado bolsa BR). 15% via DARF mensal."},etf_int:{l:"ETF EUA",ir:15,ise:0,nota:"Lei 14.754/2023: 15% sobre rendimentos no exterior (sem isenção R$35k desde 2024)."},etf_eu:{l:"ETF Europa",ir:15,ise:0,nota:"ETF UCITS europeu (Irlanda/Luxemburgo). Lei 14.754/2023: 15% sobre rendimentos no exterior."},stock_us:{l:"Stock US",ir:15,ise:0,nota:"Lei 14.754/2023: 15% anual via Carnê-Leão sobre dividendos + ganhos. Sem isenção R$35k."},reit:{l:"REIT",ir:15,ise:0,nota:"Tributado como investimento no exterior: 15% anual. Dividendos com retenção 30% nos EUA."},tesouro:{l:"Tesouro",ir:15,ise:0,nota:"Tabela regressiva: 22,5% até 180d, 20% até 360d, 17,5% até 720d, 15% acima."},cdb:{l:"CDB",ir:15,ise:0,nota:"Tabela regressiva: 22,5%/20%/17,5%/15% conforme prazo. IOF até 30 dias."},lci:{l:"LCI",ir:0,ise:0,nota:"100% isento de IR para PF residente (Lei 11.033/04)."},lca:{l:"LCA",ir:0,ise:0,nota:"100% isento de IR para PF residente (Lei 11.033/04)."},lc:{l:"LC",ir:15,ise:0,nota:"Tabela regressiva como CDB. Não confundir com LCI/LCA."},cri:{l:"CRI",ir:0,ise:0,nota:"Isento de IR para PF residente. MP 1.303/2025 manteve isenção."},cra:{l:"CRA",ir:0,ise:0,nota:"Isento de IR para PF residente. MP 1.303/2025 manteve isenção."},deb:{l:"Debênture",ir:15,ise:0,nota:"Tabela regressiva como CDB."},debi:{l:"Deb. Incentivada",ir:0,ise:0,nota:"Isenta de IR para PF (Lei 12.431/11). Setores: infra, saneamento, transportes."},fundo_rf:{l:"Fundo RF",ir:15,ise:0,nota:"Come-cotas semestral (mai/nov). Tabela: 22,5% (curto prazo) ou 15% (longo prazo)."},fundo_mm:{l:"Fundo Multi",ir:15,ise:0,nota:"Come-cotas semestral. Marco temporal Lei 14.754/23: ajuste para fundos fechados."},fundo_acoes:{l:"Fundo Ações",ir:15,ise:0,nota:"15% sobre ganho no resgate. Sem come-cotas. Sem isenção R$20k."},fundo_camb:{l:"Fundo Cambial",ir:15,ise:0,nota:"Tabela regressiva como RF. Come-cotas semestral."},fundo_infra:{l:"FI-Infra",ir:0,ise:0,nota:"Isento para PF (Lei 12.431/11). Foco em infraestrutura."},prev:{l:"Previdência",ir:15,ise:0,nota:"Progressiva (até 27,5%) ou Regressiva (35% a 10% por prazo). VGBL: IR sobre ganho. PGBL: IR sobre total."},coe:{l:"COE",ir:15,ise:0,nota:"Tabela regressiva como CDB. Sem garantia FGC."},cripto:{l:"Cripto",ir:15,ise:35000,nota:"Isento se vendas mensais ≤ R$35k. Acima: 15% (até R$5MM), 17,5%, 20%, 22,5% (>R$30MM)."},poupanca:{l:"Poupança",ir:0,ise:0,nota:"100% isenta de IR para PF residente."},ouro:{l:"Ouro",ir:15,ise:20000,nota:"Ouro ativo financeiro: 15% (com isenção R$20k mensais como ações)."},caixa:{l:"💵 Caixa",ir:0,ise:0,nota:"Saldo em conta corrente não gera IR (mas tampouco rendimento)."}};
+const TIPOS={acao:{l:"Ação BR",ir:15,ise:20000,nota:"Vendas mensais até R$ 20k são isentas (apenas swing trade). Day trade: 20% sem isenção."},fii:{l:"FII",ir:20,ise:0,nota:"Ganho de capital sempre tributado em 20%. Rendimentos mensais isentos para PF residente."},fiagro:{l:"FIAGRO",ir:20,ise:0,nota:"Mesma regra dos FIIs: 20% sobre ganho de capital, rendimentos isentos."},fip:{l:"FIP",ir:15,ise:0,nota:"15% sobre ganho de capital. Possível tributação na fonte conforme regulamento."},etf_br:{l:"ETF BR",ir:15,ise:0,nota:"Sem isenção de R$20k (diferente das ações). Sempre 15% sobre ganho."},bdr:{l:"BDRs",ir:15,ise:0,nota:"Sem isenção (não considerado bolsa BR). 15% via DARF mensal."},etf_int:{l:"ETF EUA",ir:15,ise:0,nota:"Lei 14.754/2023: 15% sobre rendimentos no exterior (sem isenção R$35k desde 2024)."},etf_eu:{l:"ETF Europa",ir:15,ise:0,nota:"ETF UCITS europeu (Irlanda/Luxemburgo). Lei 14.754/2023: 15% sobre rendimentos no exterior."},stock_us:{l:"Stock US",ir:15,ise:0,nota:"Lei 14.754/2023: 15% anual via Carnê-Leão sobre dividendos + ganhos. Sem isenção R$35k."},reit:{l:"REIT",ir:15,ise:0,nota:"Tributado como investimento no exterior: 15% anual. Dividendos com retenção 30% nos EUA."},tesouro:{l:"Tesouro",ir:15,ise:0,nota:"Tabela regressiva: 22,5% até 180d, 20% até 360d, 17,5% até 720d, 15% acima."},cdb:{l:"CDB",ir:15,ise:0,nota:"Tabela regressiva: 22,5%/20%/17,5%/15% conforme prazo. IOF até 30 dias."},lci:{l:"LCI",ir:0,ise:0,nota:"100% isento de IR para PF residente (Lei 11.033/04)."},lca:{l:"LCA",ir:0,ise:0,nota:"100% isento de IR para PF residente (Lei 11.033/04)."},lc:{l:"LC",ir:15,ise:0,nota:"Tabela regressiva como CDB. Não confundir com LCI/LCA."},cri:{l:"CRI",ir:0,ise:0,nota:"Isento de IR para PF residente. MP 1.303/2025 manteve isenção."},cra:{l:"CRA",ir:0,ise:0,nota:"Isento de IR para PF residente. MP 1.303/2025 manteve isenção."},deb:{l:"Debênture",ir:15,ise:0,nota:"Tabela regressiva como CDB."},debi:{l:"Deb. Incentivada",ir:0,ise:0,nota:"Isenta de IR para PF (Lei 12.431/11). Setores: infra, saneamento, transportes."},fundo_rf:{l:"Fundo RF",ir:15,ise:0,nota:"Come-cotas semestral (mai/nov). Tabela: 22,5% (curto prazo) ou 15% (longo prazo)."},fundo_mm:{l:"Fundo Multi",ir:15,ise:0,nota:"Come-cotas semestral. Marco temporal Lei 14.754/23: ajuste para fundos fechados."},fundo_acoes:{l:"Fundo Ações",ir:15,ise:0,nota:"15% sobre ganho no resgate. Sem come-cotas. Sem isenção R$20k."},fundo_camb:{l:"Fundo Cambial",ir:15,ise:0,nota:"Tabela regressiva como RF. Come-cotas semestral."},fundo_infra:{l:"FI-Infra",ir:0,ise:0,nota:"Isento para PF (Lei 12.431/11). Foco em infraestrutura."},prev:{l:"Previdência",ir:15,ise:0,nota:"Progressiva (até 27,5%) ou Regressiva (35% a 10% por prazo). VGBL: IR sobre ganho. PGBL: IR sobre total."},coe:{l:"COE",ir:15,ise:0,nota:"Tabela regressiva como CDB. Sem garantia FGC."},cripto:{l:"Cripto",ir:15,ise:35000,nota:"Isento se vendas mensais ≤ R$35k. Acima: 15% (até R$5MM), 17,5%, 20%, 22,5% (>R$30MM)."},poupanca:{l:"Poupança",ir:0,ise:0,nota:"100% isenta de IR para PF residente."},ouro:{l:"Ouro",ir:15,ise:20000,nota:"Ouro ativo financeiro: 15% (com isenção R$20k mensais como ações)."},caixa:{l:"💵 Caixa",ir:0,ise:0,nota:"Saldo em conta corrente não gera IR (mas tampouco rendimento)."}};
 const tipoBdg=t=>t==="fii"||t==="fiagro"||t==="fip"?"cyan":t.includes("etf")?"purple":t==="stock_us"||t==="reit"?"orange":t==="tesouro"||t==="poupanca"?"green":t==="cdb"||t==="lci"||t==="lca"||t==="lc"||t==="cri"||t==="cra"||t==="deb"||t==="debi"?"cyan":t.includes("fundo")?"purple":t==="prev"?"green":t==="cripto"?"orange":t==="ouro"?"gold":"gold";
 
 /* === HELPER: tipo correto pra exibição (re-classificação retroativa de UCITS) ===
@@ -2764,8 +2764,20 @@ const tipoBdg=t=>t==="fii"||t==="fiagro"||t==="fip"?"cyan":t.includes("etf")?"pu
    na hora de exibir, sem mexer no banco. Ativos novos serão classificados corretos no parser.
    Aceita o objeto do ativo (com tk e tp) e retorna o tipo correto pra display. */
 const UCITS_TICKERS="CSBGE3,IBCI,IE15,IEAC,UEEH,VGEA,IUSA,EUNL,SXR8,VEUR,VWRL,VUSA,VWCE,VHYL,IWDA,EIMI,EMIM,SXRG,SXRV,SWRD,EQAC,LCWD,IDVY,EXSA,XDWD".split(",");
+/* v564 — BDRs: ticker de 4 letras/números + final 32, 33, 34 ou 35 (M1TA34, MSFT34, JPMC34, BERK34).
+   Gorila costuma classificar BDR como "Ações"; aqui separamos em grupo próprio. */
+function cvTkBdr(tk){return /^[A-Z0-9]{4}3[2-5]$/.test(String(tk||"").trim().toUpperCase())}
+function cvEhBdr(a){
+  if(!a)return false;
+  if(a.tp==="bdr")return true;
+  if(a.tp&&a.tp!=="acao")return false;
+  if(cvTkBdr(a.tk))return true;
+  var txt=[a._gSubCl,a._gClasse,a.subcl,a.classe].map(function(x){return String(x||"")}).join(" ");
+  return /\bBDRS?\b/i.test(txt);
+}
 const tipoAtivoDisplay=function(a){
   if(!a||!a.tp)return "outros";
+  if(a.tp==="acao"&&cvEhBdr(a))return "bdr";
   /* Override: FI-Agro importados como cra/cri pelo Gorila → corrige para fiagro */
   var tkUp=String(a.tk||"").toUpperCase();
   if((a.tp==="cra"||a.tp==="cri")&&/^(GCRA|RZAG|RZEO|SNAG|SNFZ|VCRA|VGIA|BBGO|CCFA|CPTR|DCRA|EGAF|AGRX|JGPX|FGAA|HGAG|LSAG|NCRA|OIAG|PLCA|IAGR|XPCA|BTAG|FZDA|FZDB|GRWA|SMRT|BIDB|CRAA|CPCA|DEVA|FICA|FZCA|GAIA|HABT|JGPA|KGUA|MVCA|PCAR|SNCA|TRCE|URCA|VICA)11$/.test(tkUp))return "fiagro";
@@ -6160,7 +6172,7 @@ var REB_TP_CLASSE={cdb:"rf",lci:"rf",lca:"rf",lc:"rf",cri:"rf",cra:"rf",tesouro:
   caixa:"cx",cripto:"alt",prev:"prev",ouro:"alt"};
 /* Tipos dentro de Renda Variável e Exterior (alvo em % da classe) */
 var REB_SUB={
-  rv:[{id:"acoes",l:"Ações",cor:"#34D399",dica:"Ações e BDRs"},{id:"fii",l:"Fundos Imobiliários (FIIs)",cor:"#38BDF8",dica:"FIIs de tijolo e papel"},{id:"fiagro",l:"Fiagros",cor:"#FBBF24",dica:"Fiagros listados (ex.: RZAG11)"},{id:"infra",l:"FI-Infra",cor:"#A78BFA",dica:"FI-Infra listados na B3 (ex.: KDIF11)"},{id:"etf",l:"ETFs (BR)",cor:"#F472B6",dica:"ETFs listados na B3"},{id:"fundos",l:"Fundos de ações",cor:"#FB923C",dica:"Fundos de ações e FIPs abertos"},{id:"outros",l:"Outros RV",cor:"#94A3B8",dica:"Demais ativos de renda variável"}],
+  rv:[{id:"acoes",l:"Ações",cor:"#34D399",dica:"Ações brasileiras (B3)"},{id:"bdr",l:"BDRs",cor:"#22D3EE",dica:"Recibos de ações estrangeiras na B3 (final 32–35, ex.: MSFT34)"},{id:"fii",l:"Fundos Imobiliários (FIIs)",cor:"#38BDF8",dica:"FIIs de tijolo e papel"},{id:"fiagro",l:"Fiagros",cor:"#FBBF24",dica:"Fiagros listados (ex.: RZAG11)"},{id:"infra",l:"FI-Infra",cor:"#A78BFA",dica:"FI-Infra listados na B3 (ex.: KDIF11)"},{id:"etf",l:"ETFs (BR)",cor:"#F472B6",dica:"ETFs listados na B3"},{id:"fundos",l:"Fundos de ações",cor:"#FB923C",dica:"Fundos de ações e FIPs abertos"},{id:"outros",l:"Outros RV",cor:"#94A3B8",dica:"Demais ativos de renda variável"}],
   ext:[{id:"stocks",l:"Stocks",cor:"#34D399",dica:"Ações no exterior"},{id:"reits",l:"REITs",cor:"#38BDF8",dica:"REITs / imobiliário internacional"},{id:"etf",l:"ETFs",cor:"#F472B6",dica:"ETFs EUA/Europa"},{id:"bonds",l:"Bonds",cor:"#FBBF24",dica:"Treasuries e bonds"},{id:"caixa",l:"Caixa / monetário",cor:"#A78BFA",dica:"Dólar/euro em conta e fundos monetários"},{id:"outros",l:"Outros exterior",cor:"#94A3B8",dica:"Demais ativos no exterior"}]
 };
 /* ETFs negociados na B3 (inclui ETFs de renda fixa, como IB5M11): contam como RV › ETFs (BR), seja qual for o tipo vindo da importação */
@@ -6184,7 +6196,9 @@ function rebSubAtivo(a,cl){
     if(tp==="fiagro"||REB_TK_FIAGRO.indexOf(tk)>=0||/FIAGRO|\bAGRO/.test(nm))return"fiagro";
     return"fii";
   }
-  if(cl==="rv"){return({acao:"acoes",bdr:"acoes",fii:"fii",fiagro:"fiagro",fundo_infra:"infra",etf_br:"etf",fundo_acoes:"fundos",fip:"fundos"})[tp]||"outros"}
+  /* v564: BDR (final 32–35 ou marcado como BDR pelo Gorila) tem grupo próprio, separado de Ações */
+  if(cl==="rv"&&cvEhBdr(a))return"bdr";
+  if(cl==="rv"){return({acao:"acoes",bdr:"bdr",fii:"fii",fiagro:"fiagro",fundo_infra:"infra",etf_br:"etf",fundo_acoes:"fundos",fip:"fundos"})[tp]||"outros"}
   if(cl==="ext"){return({stock_us:"stocks",reit:"reits",etf_int:"etf",etf_eu:"etf",bond_intl:"bonds",fundo_mm_intl:"caixa"})[tp]||"outros"}
   return null;
 }
@@ -6466,17 +6480,77 @@ function rebFgc(c,cart){
     excessoTotal:inst.reduce(function(s,g){return s+g.excesso},0),cobertoTotal:cobertoDono.T+cobertoDono.C,rfFora:rfFora,donos:donos,casal:casal,
     globalAcima:donos.filter(function(d){return d.acimaGlobal}).length};
 }
+/* v564: classes que recebem o aporte. Lista vazia, inválida ou com todas as classes = todas (comportamento antigo). */
+function rebClassesAporte(lista){
+  var ok=REB_CLASSES.map(function(x){return x.id});
+  var sel=(Array.isArray(lista)?lista:[]).filter(function(id,i,arr){return ok.indexOf(id)>=0&&arr.indexOf(id)===i});
+  if(!sel.length||sel.length===ok.length)return null;
+  return sel;
+}
+/* v564: quanto do aporte vai para cada classe escolhida.
+   Aporte: primeiro cobre a falta até o peso-alvo de cada classe; se a falta for maior que o aporte, divide na proporção da falta.
+   O que sobrar (ou tudo, se as classes já estão no alvo ou acima) vai na proporção do peso-alvo; sem alvo, na proporção do valor atual; sem valor, em partes iguais.
+   Resgate (aporte negativo): sai primeiro do excesso acima do alvo, depois na proporção do valor atual, sem passar do que a classe tem. */
+function rebDividirAporteClasses(cart,pol,aporte,classes,PATn){
+  var out={porClasse:{},falta:{},regra:"nenhum",classes:classes.slice()};
+  var cur=function(cl){return (cart.classe&&cart.classe[cl])||0};
+  var alvo=function(cl){var al=pol.classes&&pol.classes[cl];return typeof al==="number"?al:null};
+  classes.forEach(function(cl){out.porClasse[cl]=0;out.falta[cl]=0});
+  if(PATn==null)PATn=Math.max(0,(cart.pat||0)+aporte);
+  var pesos=function(){
+    var w={},sw=0;
+    classes.forEach(function(cl){var al=alvo(cl);w[cl]=al!=null&&al>0?al:0;sw+=w[cl]});
+    if(sw>0)return{w:w,sw:sw,base:"alvo"};
+    classes.forEach(function(cl){w[cl]=cur(cl);sw+=w[cl]});
+    if(sw>0)return{w:w,sw:sw,base:"atual"};
+    classes.forEach(function(cl){w[cl]=1});
+    return{w:w,sw:classes.length,base:"igual"};
+  };
+  if(aporte>0){
+    var sg=0;
+    classes.forEach(function(cl){var al=alvo(cl);var g=al!=null?Math.max(0,al/100*PATn-cur(cl)):0;out.falta[cl]=g;sg+=g});
+    if(sg>0&&sg>=aporte){
+      classes.forEach(function(cl){out.porClasse[cl]=aporte*out.falta[cl]/sg});
+      out.regra="falta";
+    }else{
+      var resto=aporte-sg,pw=pesos();
+      classes.forEach(function(cl){out.porClasse[cl]=out.falta[cl]+resto*pw.w[cl]/pw.sw});
+      out.regra=sg>0?"falta+"+pw.base:pw.base;
+    }
+  }else if(aporte<0){
+    var r=-aporte,se=0,sc=0;
+    var ex={};classes.forEach(function(cl){var al=alvo(cl);ex[cl]=al!=null?Math.max(0,cur(cl)-al/100*PATn):0;se+=ex[cl];sc+=cur(cl)});
+    classes.forEach(function(cl){
+      var t=se>=r&&se>0?r*ex[cl]/se:ex[cl]+(sc-se>0?(r-se)*(cur(cl)-ex[cl])/(sc-se):0);
+      out.porClasse[cl]=-Math.min(cur(cl),t);
+    });
+    out.regra="resgate";
+  }
+  return out;
+}
 function rebPlano(c,cart,pol,opts){
   opts=opts||{};
   var aporte=+opts.aporte||0,modo=opts.modo==="so_aporte"?"so_aporte":"completo";
   var PAT=cart.pat||0,PATn=Math.max(0,PAT+aporte);
-  var plano={aporte:aporte,modo:modo,patNovo:PATn,nivel:null,moves:[],vendas:[],compras:[],sobra:0,totalVender:0,totalComprar:0,irEstimado:0,avisos:[],depoisClasse:{},depoisIdx:{},depoisSub:{rv:{},ext:{}},depoisAtivo:{},vencProx:{},abaixo:[]};
+  var restr=rebClassesAporte(opts.classes);
+  var plano={aporte:aporte,modo:modo,patNovo:PATn,nivel:null,moves:[],vendas:[],compras:[],sobra:0,totalVender:0,totalComprar:0,irEstimado:0,avisos:[],depoisClasse:{},depoisIdx:{},depoisSub:{rv:{},ext:{}},depoisAtivo:{},vencProx:{},abaixo:[],classesAporte:restr};
   if(!(PAT>0))return plano;
   var te=rebTemAlvo(pol);
   var moves=[];
+  var legado0=te.ativos>0&&pol.ativoBase==="pat";
+  /* v564: com classes escolhidas, cada uma passa a ter um destino = valor atual + sua parte do aporte.
+     As demais classes ficam como estão (sem compra e sem venda). Dentro das escolhidas, os alvos
+     de indexador/tipo/ativo dividem esse destino exatamente (sem faixa), para o aporte ir todo. */
+  var dOver=null;
+  if(restr){
+    var div=rebDividirAporteClasses(cart,pol,aporte,restr,PATn);
+    plano.aporteClasses=div;
+    if(!legado0){dOver={};restr.forEach(function(cl){dOver[cl]=Math.max(0,(cart.classe[cl]||0)+div.porClasse[cl])})}
+  }
+  var dentro=function(cl){return !restr||restr.indexOf(cl)>=0};
   var edge=function(valor,alvoPct,tolPp,total){
     var alvoV=alvoPct/100*total;
-    if(pol.ate!=="banda")return alvoV-valor;
+    if(pol.ate!=="banda"||dOver)return alvoV-valor;
     var atPct=total>0?valor/total*100:0,lo=alvoPct-tolPp,hi=alvoPct+tolPp;
     if(atPct>hi)return (hi/100*total)-valor;
     if(atPct<lo)return (lo/100*total)-valor;
@@ -6501,21 +6575,27 @@ function rebPlano(c,cart,pol,opts){
     var idxOn=te.idx>0&&cart.rfTotal>=0;
     var subOn={rv:false,ext:false};
     ["rv","ext"].forEach(function(cl){subOn[cl]=Object.keys(pol.sub[cl]).some(function(k){return typeof pol.sub[cl][k]==="number"})});
-    var classDest=function(cl){return typeof pol.classes[cl]==="number"?pol.classes[cl]/100*PATn:(cl==="rf"&&te.classes===0?cart.classe.rf+aporte:cart.classe[cl]||0)};
+    var classDest=function(cl){if(dOver&&dOver[cl]!=null)return dOver[cl];return typeof pol.classes[cl]==="number"?pol.classes[cl]/100*PATn:(cl==="rf"&&te.classes===0?cart.classe.rf+aporte:cart.classe[cl]||0)};
     if(te.classes>0){
       REB_CLASSES.forEach(function(x){
         var al=pol.classes[x.id];if(typeof al!=="number")return;
+        if(!dentro(x.id))return;
         if(x.id==="rf"&&idxOn)return;
         if((x.id==="rv"||x.id==="ext")&&subOn[x.id])return;
         var v=cart.classe[x.id]||0;
-        moves.push({nivel:"classe",gid:"cls:"+x.id,id:x.id,label:x.l,classe:x.id,idx:null,sub:null,delta:edge(v,al,pol.tolClasse,PATn),valor:v});
+        moves.push({nivel:"classe",gid:"cls:"+x.id,id:x.id,label:x.l,classe:x.id,idx:null,sub:null,delta:dOver?dOver[x.id]-v:edge(v,al,pol.tolClasse,PATn),valor:v});
       });
     }
-    if(idxOn){
+    if(idxOn&&dentro("rf")){
       /* buckets sem alvo ficam como estão: os alvos dos demais dividem o que sobra do RF (evita comprar a mais) */
       var rfDest=classDest("rf");
       var keepIdx=0;if(pol.idxBase!=="total")REB_IDX.forEach(function(x){if(typeof pol.idx[x.id]!=="number")keepIdx+=cart.idx[x.id]||0});
       var baseIdx=pol.idxBase==="total"?PATn:Math.max(0,rfDest-keepIdx);
+      if(dOver){
+        /* v564: o destino da RF (atual + parte do aporte) é dividido na proporção dos alvos por indexador */
+        var keepAll=0,somaAl=0;REB_IDX.forEach(function(x){if(typeof pol.idx[x.id]!=="number")keepAll+=cart.idx[x.id]||0;else somaAl+=pol.idx[x.id]});
+        baseIdx=somaAl>0?Math.max(0,rfDest-keepAll)/(somaAl/100):0;
+      }
       REB_IDX.forEach(function(x){
         var al=pol.idx[x.id];if(typeof al!=="number")return;
         var v=cart.idx[x.id]||0;
@@ -6523,7 +6603,7 @@ function rebPlano(c,cart,pol,opts){
       });
     }
     ["rv","ext"].forEach(function(cl){
-      if(!subOn[cl])return;
+      if(!subOn[cl]||!dentro(cl))return;
       var dest=classDest(cl),keep=0;
       REB_SUB[cl].forEach(function(x){if(typeof pol.sub[cl][x.id]!=="number")keep+=cart.sub[cl][x.id]||0});
       var base=Math.max(0,dest-keep);
@@ -6560,6 +6640,16 @@ function rebPlano(c,cart,pol,opts){
       });
       moves=moves.concat(ativoMoves);
     }
+  }
+  if(restr){
+    /* v564: só as classes escolhidas se movem; a que não tinha movimento (sem alvo) recebe a parte dela direto */
+    moves=moves.filter(function(m){return m.classe&&restr.indexOf(m.classe)>=0});
+    if(plano.aporteClasses)restr.forEach(function(cl){
+      var parte=plano.aporteClasses.porClasse[cl]||0;
+      if(Math.abs(parte)<1||moves.some(function(m){return m.classe===cl}))return;
+      moves.push({nivel:"classe",gid:"cls:"+cl,id:cl,label:rebClsInfo(cl).l,classe:cl,idx:null,sub:null,delta:parte,valor:cart.classe[cl]||0});
+    });
+    if(legado0)plano.avisos.push("Com pesos por ativo em % do patrimônio, a escolha de classes só filtra os ativos das classes escolhidas.");
   }
   /* movimento mínimo */
   moves.forEach(function(m){if(Math.abs(m.delta)<pol.minMov)m.delta=0});
@@ -6617,7 +6707,7 @@ function rebPlano(c,cart,pol,opts){
   moves.filter(function(m){return m.delta>0}).forEach(function(m){
     var dica=m.nivel==="idx"?(REB_IDX.filter(function(x){return x.id===m.id})[0]||{}).dica:
              m.nivel==="sub"?(rebSubInfo(m.classe,m.id)||{}).dica:
-             m.nivel==="classe"?({rf:"Renda fixa conforme os indexadores-alvo",rv:"Ações, FIIs, ETFs BR e fundos de ações",ext:"ETFs/BDRs/fundos no exterior",cx:"Tesouro Selic, fundo DI ou conta remunerada",prev:"PGBL/VGBL e fundos de previdência",alt:"Cripto, ouro e outros alternativos"})[m.id]:
+             m.nivel==="classe"?({rf:"Renda fixa conforme os indexadores-alvo",rv:"Ações, BDRs, FIIs, ETFs BR e fundos de ações",ext:"ETFs, stocks e fundos no exterior",cx:"Tesouro Selic, fundo DI ou conta remunerada",prev:"PGBL/VGBL e fundos de previdência",alt:"Cripto, ouro e outros alternativos"})[m.id]:
              (m.novo?"Posição nova (alvo definido, ainda sem posição)":"Reforçar a posição");
     var lab=m.label;
     if(m.resto){lab+=" — demais ativos";dica="Distribuir entre os ativos do grupo sem peso-alvo definido"}
@@ -6664,6 +6754,8 @@ function rebPlano(c,cart,pol,opts){
   if(te.classes>0){var sc2=0;REB_CLASSES.forEach(function(x){if(typeof pol.classes[x.id]==="number")sc2+=pol.classes[x.id]});if(Math.abs(sc2-100)>0.5)plano.avisos.push("Os alvos por classe somam "+sc2.toFixed(1).replace(".",",")+"% (o ideal é 100%).")}
   if(te.idx>0){var si=0;REB_IDX.forEach(function(x){if(typeof pol.idx[x.id]==="number")si+=pol.idx[x.id]});if(Math.abs(si-100)>0.5)plano.avisos.push("Os alvos por indexador somam "+si.toFixed(1).replace(".",",")+"% (o ideal é 100%).")}
   ["rv","ext"].forEach(function(cl){var ss=0,n=0;Object.keys(pol.sub[cl]).forEach(function(k){if(typeof pol.sub[cl][k]==="number"){ss+=pol.sub[cl][k];n++}});if(n>0&&Math.abs(ss-100)>0.5)plano.avisos.push("Os alvos por tipo em "+rebClsInfo(cl).l+" somam "+ss.toFixed(1).replace(".",",")+"% (o ideal é 100%).")});
+  /* v564: BDRs saíram de Ações. Sem alvo próprio, ficam como estão (fora da conta dos alvos de RV) */
+  if(Object.keys(pol.sub.rv||{}).some(function(k){return typeof pol.sub.rv[k]==="number"})&&cart.sub&&cart.sub.rv&&(cart.sub.rv.bdr||0)>0.5&&typeof pol.sub.rv.bdr!=="number")plano.avisos.push("BDRs agora formam um grupo separado de Ações e ainda não têm alvo: "+rebBRL0(cart.sub.rv.bdr)+" em BDRs ficam como estão. Defina um alvo para BDRs na política se quiser comprá-los ou vendê-los no plano.");
   return plano;
 }
 /* ---------- Sensibilidade a juros (duration) ---------- */
@@ -7185,6 +7277,8 @@ function RebalanceamentoView({data:d,dispatch:dp,onGoClient}){
   var _d=useState("diag");var aba=_d[0],setAba=_d[1];
   var _e=useState("0");var aporteTxt=_e[0],setAporteTxt=_e[1];
   var _f=useState("completo");var modo=_f[0],setModo=_f[1];
+  /* v564: classes que recebem o aporte ([] = todas) */
+  var _fc=useState([]);var classesAp=_fc[0],setClassesAp=_fc[1];
   var _g=useState("");var buscaAtv=_g[0],setBuscaAtv=_g[1];
   var _h=useState("");var msg=_h[0],setMsg=_h[1];
   var _i=useState("");var notaReg=_i[0],setNotaReg=_i[1];
@@ -7288,7 +7382,9 @@ function RebalanceamentoView({data:d,dispatch:dp,onGoClient}){
   var renderCliente=function(L){
     var c=L.c,cart=L.cart,pol=L.pol;
     var aporte=parseFloat(String(aporteTxt).replace(/\./g,"").replace(",","."))||0;
-    var plano=rebPlano(c,cart,pol,{aporte:aporte,modo:modo});
+    var plano=rebPlano(c,cart,pol,{aporte:aporte,modo:modo,classes:classesAp});
+    var clsSel=plano.classesAporte||null;
+    var nomesSel=clsSel?clsSel.map(function(id){var x=rebClsInfo(id);return (x.ic?x.ic+" ":"")+x.l}).join(", "):"";
     var rows=L.rows;
     var tabBtn=function(id,l){var on=aba===id;return <button key={id} onClick={function(){setAba(id)}} style={{padding:"9px 16px",borderRadius:12,border:on?"1px solid "+T.gold:"1px solid "+T.bdrL,background:on?"rgba(var(--gold-rgb),0.10)":"transparent",color:on?T.gold:T.t2,fontSize:12,fontWeight:700,cursor:"pointer"}}>{l}</button>};
     var somaClasses=0;REB_CLASSES.forEach(function(x){if(typeof pol.classes[x.id]==="number")somaClasses+=pol.classes[x.id]});
@@ -7517,7 +7613,9 @@ function RebalanceamentoView({data:d,dispatch:dp,onGoClient}){
     /* --- Plano --- */
     var textoResumo=function(){
       var t="⚖️ Rebalanceamento — "+c.nome+" ("+new Date().toLocaleDateString("pt-BR")+")\n";
-      t+="Patrimônio: "+BRL(cart.pat)+(aporte?(" · "+(aporte>0?"aporte":"resgate")+" de "+BRL(Math.abs(aporte))):"")+"\n\n";
+      t+="Patrimônio: "+BRL(cart.pat)+(aporte?(" · "+(aporte>0?"aporte":"resgate")+" de "+BRL(Math.abs(aporte))):"")+"\n";
+      if(clsSel&&plano.aporteClasses){t+=(aporte<0?"Resgate":"Aporte")+" só em: "+clsSel.map(function(id){return rebClsInfo(id).l+" ("+BRL(Math.abs(plano.aporteClasses.porClasse[id]||0))+")"}).join(", ")+" — demais classes sem movimento.\n"}
+      t+="\n";
       if(plano.vendas.length){t+="VENDER / RESGATAR:\n";plano.vendas.forEach(function(v){t+="• "+v.nm+" ("+v.inst+") — "+BRL(v.valor)+(v.parcial?" (parcial)":"")+"\n"})}
       if(plano.compras.length){t+="\nAPLICAR:\n";plano.compras.forEach(function(v){t+="• "+v.label+" — "+BRL(v.valor)+(v.dica?" ("+v.dica+")":"")+"\n";(v.lista||[]).forEach(function(it){t+="    ◦ "+it.nm+(it.inst&&it.inst!=="—"?" ("+it.inst+")":"")+" — "+BRL(it.valor)+"\n"})})}
       if(plano.abaixo&&plano.abaixo.length){t+="\nATIVOS ABAIXO DO PESO-ALVO:\n";plano.abaixo.forEach(function(r){t+="• "+r.nm+" — hoje "+rebPct1(r.atualPct)+" · alvo "+rebPct1(r.alvoPct)+" · falta "+BRL(r.falta)+"\n"})}
@@ -7543,7 +7641,7 @@ function RebalanceamentoView({data:d,dispatch:dp,onGoClient}){
     };
     var registrar=function(){
       var hojeIso=new Date().toISOString().split("T")[0];
-      var reg={ts:Date.now(),data:hojeIso,patrimonio:cart.pat,maxDesvio:L.dv.max,nMov:plano.moves.length,totalVender:plano.totalVender,totalComprar:plano.totalComprar,aporte:aporte,modo:modo,nota:notaReg,
+      var reg={ts:Date.now(),data:hojeIso,patrimonio:cart.pat,maxDesvio:L.dv.max,nMov:plano.moves.length,totalVender:plano.totalVender,totalComprar:plano.totalComprar,aporte:aporte,modo:modo,classesAporte:clsSel||[],nota:notaReg,
         movs:plano.moves.map(function(m){return{label:m.label,nivel:m.nivel,delta:Math.round(m.delta)}})};
       var hist=[reg].concat(pol.hist).slice(0,24);
       salvar(c,{hist:hist});
@@ -7579,10 +7677,33 @@ function RebalanceamentoView({data:d,dispatch:dp,onGoClient}){
                 {[["completo","Comprar e vender"],["so_aporte","Só com aporte (sem vender)"]].map(function(o){var on=modo===o[0];return <button key={o[0]} onClick={function(){setModo(o[0])}} style={{padding:"8px 12px",borderRadius:10,fontSize:11,fontWeight:700,cursor:"pointer",border:on?"1px solid "+T.gold:"1px solid "+T.bdrL,background:on?"rgba(var(--gold-rgb),0.10)":"transparent",color:on?T.gold:T.t3}}>{o[1]}</button>})}
               </div>
             </div>
+            <div style={{flexBasis:"100%"}}>
+              <div style={{fontSize:11,color:T.t3,marginBottom:4}}>{aporte<0?"Resgatar de quais classes":"Aplicar o aporte em quais classes"}</div>
+              <div id="reb-classes-aporte" role="group" aria-label="Classes que recebem o aporte" style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                {(function(){
+                  var chip=function(key,label,on,onClick){return <button key={key} type="button" aria-pressed={on} onClick={onClick} style={{display:"inline-flex",alignItems:"center",gap:6,padding:"8px 12px",minHeight:36,borderRadius:999,fontSize:11.5,fontWeight:700,cursor:"pointer",border:on?"1px solid "+T.gold:"1px solid "+T.bdrL,background:on?"rgba(var(--gold-rgb),0.10)":"transparent",color:on?T.gold:T.t2}}><span aria-hidden="true" style={{display:"inline-flex",alignItems:"center",justifyContent:"center",width:15,height:15,borderRadius:4,border:"1.5px solid "+(on?T.gold:T.bdr),background:on?T.gold:"transparent",color:"#fff",fontSize:10,lineHeight:1}}>{on?"✓":""}</span>{label}</button>};
+                  var todas=!clsSel;
+                  return [chip("todas","Todas as classes",todas,function(){setClassesAp([])})].concat(REB_CLASSES.map(function(x){
+                    var on=!!clsSel&&clsSel.indexOf(x.id)>=0;
+                    return chip(x.id,(x.ic?x.ic+" ":"")+x.l,on,function(){
+                      var cur=clsSel?clsSel.slice():[];
+                      var i=cur.indexOf(x.id);if(i>=0)cur.splice(i,1);else cur.push(x.id);
+                      setClassesAp(cur);
+                    });
+                  }));
+                })()}
+              </div>
+              <div style={{fontSize:10.5,color:T.t3,marginTop:5,lineHeight:1.5}}>{clsSel?(modo==="completo"?"O dinheiro novo vai só para as classes marcadas. As outras classes não compram nem vendem; dentro das marcadas, o plano ainda ajusta tipos e indexadores.":"O aporte vai só para as classes marcadas, pela falta até o alvo; se já estiverem no alvo, na proporção dos alvos."):"Padrão: o aporte segue os alvos de todas as classes."}</div>
+            </div>
             <div style={{fontSize:11,color:T.t3,lineHeight:1.5,maxWidth:340}}>Nível usado: <b style={{color:T.t1}}>{semAlvo?"—":nivelTxt}</b> · {pol.ate==="banda"?"até a borda da faixa":"até o peso-alvo"} · movimentos abaixo de {BRL(pol.minMov)} são ignorados.</div>
           </div>
         </Cd>
         {semAlvo?<Cd hov={false} style={{padding:24,textAlign:"center"}}><div style={{fontSize:30}}>🎯</div><div style={{fontSize:13,fontWeight:700,color:T.t1,marginTop:6}}>Defina a política primeiro</div><div style={{fontSize:11,color:T.t3,margin:"6px 0 12px"}}>Sem pesos-alvo não há como sugerir movimentos.</div><Bt onClick={function(){setAba("politica")}}>Ir para a Política</Bt></Cd>:<div>
+          {clsSel&&plano.aporteClasses&&<div id="reb-aporte-classes-resumo" style={{padding:"10px 14px",borderRadius:12,border:"1px solid rgba(var(--gold-rgb),0.35)",background:"rgba(var(--gold-rgb),0.07)",marginBottom:12,fontSize:12,color:T.t1,lineHeight:1.55}}>
+            <div style={{fontWeight:800}}>🎯 {aporte<0?"Resgate":"Aporte"} só em: {nomesSel}</div>
+            <div style={{display:"flex",flexWrap:"wrap",gap:"4px 14px",marginTop:4}}>{clsSel.map(function(id){var x=rebClsInfo(id),v=plano.aporteClasses.porClasse[id]||0,f=plano.aporteClasses.falta[id]||0;return <span key={id} style={{fontFamily:"'JetBrains Mono'",fontSize:11.5}}>{x.l}: <b style={{color:v<0?T.red:T.green}}>{BRL(Math.abs(v))}</b>{aporte>0&&f>0&&f<v-1?<span style={{color:T.t3}}> ({BRL(f)} até o alvo + {BRL(v-f)} proporcional)</span>:null}</span>})}</div>
+            <div style={{fontSize:10.5,color:T.t3,marginTop:3}}>{REB_CLASSES.filter(function(x){return clsSel.indexOf(x.id)<0}).map(function(x){return x.l}).join(", ")} ficam como estão neste plano.</div>
+          </div>}
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10,marginBottom:14}}>
             <KCard compact label="A vender / resgatar" valor={BRL(plano.totalVender)} cor={T.red} sub={plano.vendas.length+" posição(ões)"}/>
             <KCard compact label="A aplicar" valor={BRL(plano.totalComprar)} cor={T.green} sub={plano.compras.length+" destino(s)"}/>
@@ -8366,6 +8487,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
             else if(cl.match(/caixa/))tp="caixa";
             else if(cl.match(/fii[s]?\b|fiagro|imobiliário|imobiliario|fundo.*imob/))tp="fii";
             else if(ativoUp.match(/11$/)&&!cl.match(/exterior/))tp="fii";
+            if((tp==="acao"||!tp)&&(cvTkBdr(tkUp)||/\bBDRS?\b/i.test(subcl+" "+classe)))tp="bdr"; /* v564: BDR separado de Ações */
             var vD="";if(venc.match(/^\d{2}\/\d{2}\/\d{4}$/)){var vp=venc.split("/");vD=vp[2]+"-"+vp[1]+"-"+vp[0]}else{vD=venc}
             var tk=ativo.length>20?ativo.split(/\s+/).slice(0,3).join(" "):ativo;
             if(tk.length>25)tk=ativo.split(/\s+/).slice(0,2).join(" ");
@@ -9399,6 +9521,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
             else if(cl.match(/etf/))tp=cl.match(/exterior/)?"etf_int":"etf_br";
             else if(tkUp.match(/11$/)&&!cl.match(/exterior/))tp="fii";
 
+            if((tp==="acao"||!tp)&&(cvTkBdr(tkUp)||/\bBDRS?\b/i.test(subcl+" "+classe)))tp="bdr"; /* v564: BDR separado de Ações */
             var vD="";if(venc.match(/^\d{2}\/\d{2}\/\d{4}$/)){var vp=venc.split("/");vD=vp[2]+"-"+vp[1]+"-"+vp[0]}else if(venc instanceof Date){vD=venc.toISOString().split("T")[0]}else{vD=venc}
             var tk=ativo.length>20?ativo.split(/\s+/).slice(0,3).join(" "):ativo;
             if(tk.length>25)tk=ativo.split(/\s+/).slice(0,2).join(" ");
@@ -15039,7 +15162,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         if(REITS.indexOf(ativoUp)>=0)return {k:"reit",l:"REITs",ic:"🏛️",ord:7,c:"#EC4899",grupo:"EXT"};
         var tp=tkToTpRel[p.ativo]||"";
         if(tp==="fii")return {k:"fii",l:"FIIs",ic:"🏢",ord:1,c:"#38BDF8",grupo:"BR"};
-        if(tp==="acao")return {k:"acao",l:"Ações BR",ic:"🇧🇷",ord:2,c:"#2DD4A0",grupo:"BR"};
+        if(tp==="acao"&&!cvTkBdr(ativoUp))return {k:"acao",l:"Ações BR",ic:"🇧🇷",ord:2,c:"#2DD4A0",grupo:"BR"};
         if(tp==="etf_br")return {k:"etf_br",l:"ETFs BR",ic:"📊",ord:3,c:"#06B6D4",grupo:"BR"};
         if(tp==="fundo_infra")return {k:"fundo_infra",l:"FI-Infra",ic:"🛣️",ord:4,c:"#FBBF24",grupo:"BR"};
         if(tp==="fiagro")return {k:"fiagro",l:"FI-Agro",ic:"🌾",ord:5,c:"#10B981",grupo:"BR"};
@@ -15048,7 +15171,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         if(tp==="stock_us")return {k:"stock_us",l:"Stocks US",ic:"🇺🇸",ord:8,c:"#F472B6",grupo:"EXT"};
         if(tp==="etf_int")return {k:"etf_int",l:"ETFs Int.",ic:"🌍",ord:9,c:"#60A5FA",grupo:"EXT"};
         if(tp==="etf_eu")return {k:"etf_eu",l:"ETFs EU",ic:"🇪🇺",ord:10,c:"#818CF8",grupo:"EXT"};
-        if(/^[A-Z]{4}3[2-9]$/.test(ativoUp))return {k:"bdr",l:"BDRs",ic:"🌐",ord:6,c:"#A78BFA",grupo:"BR"};
+        if(cvTkBdr(ativoUp))return {k:"bdr",l:"BDRs",ic:"🌐",ord:6,c:"#A78BFA",grupo:"BR"};
         if(/^[A-Z]{4}11$/.test(ativoUp))return {k:"fii",l:"FIIs",ic:"🏢",ord:1,c:"#38BDF8",grupo:"BR"};
         if(/^[A-Z]{4,5}[3-6]$/.test(ativoUp))return {k:"acao",l:"Ações BR",ic:"🇧🇷",ord:2,c:"#2DD4A0",grupo:"BR"};
         if(/^[A-Z]{1,5}$/.test(ativoUp))return {k:"stock_us",l:"Stocks US",ic:"🇺🇸",ord:8,c:"#F472B6",grupo:"EXT"};
@@ -15228,7 +15351,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
           if(REITS.indexOf(ativoUp)>=0)return {k:"reit",l:"REITs",c:"#EC4899",ord:7};
           var tp=tkToTpProv[p.ativo]||"";
           if(tp==="fii")return {k:"fii",l:"FIIs",c:"#38BDF8",ord:1};
-          if(tp==="acao")return {k:"acao",l:"Ações BR",c:"#2DD4A0",ord:2};
+          if(tp==="acao"&&!cvTkBdr(ativoUp))return {k:"acao",l:"Ações BR",c:"#2DD4A0",ord:2};
           if(tp==="etf_br")return {k:"etf_br",l:"ETFs BR",c:"#06B6D4",ord:3};
           if(tp==="fundo_infra")return {k:"fundo_infra",l:"FI-Infra",c:"#FBBF24",ord:4};
           if(tp==="fiagro")return {k:"fiagro",l:"FI-Agro",c:"#10B981",ord:5};
@@ -15237,7 +15360,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
           if(tp==="stock_us")return {k:"stock_us",l:"Stocks US",c:"#F472B6",ord:8};
           if(tp==="etf_int")return {k:"etf_int",l:"ETFs Int.",c:"#60A5FA",ord:9};
           if(tp==="etf_eu")return {k:"etf_eu",l:"ETFs EU",c:"#818CF8",ord:10};
-          if(/^[A-Z]{4}3[2-9]$/.test(ativoUp))return {k:"bdr",l:"BDRs",c:"#A78BFA",ord:6};
+          if(cvTkBdr(ativoUp))return {k:"bdr",l:"BDRs",c:"#A78BFA",ord:6};
           if(/^[A-Z]{4}11$/.test(ativoUp))return {k:"fii",l:"FIIs",c:"#38BDF8",ord:1};
           if(/^[A-Z]{4,5}[3-6]$/.test(ativoUp))return {k:"acao",l:"Ações BR",c:"#2DD4A0",ord:2};
           if(/^[A-Z]{1,5}$/.test(ativoUp))return {k:"stock_us",l:"Stocks US",c:"#F472B6",ord:8};
@@ -16012,7 +16135,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       var macroGrupos={};
       aportesData.forEach(function(ap){
         var a=enr.find(function(x){return x.tk===ap.ativo||x.nm===ap.ativo});
-        var tp=ap.tp||(a?a.tp:"");
+        var tp=ap.tp||(a?tipoAtivoDisplay(a):"");
+        if(tp==="acao"&&cvTkBdr(ap.ativo))tp="bdr";
         var macro=MACRO_LABEL[tp]||"📦 Outros";
         if(!macroGrupos[macro])macroGrupos[macro]={itens:[],total:0,totalAtual:0};
         macroGrupos[macro].itens.push({ap:ap,a:a,tp:tp});
@@ -16023,7 +16147,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       /* Calcula totais por macro na carteira atual */
       var macroAtualTotal={};
       enr.forEach(function(a){
-        var macro=MACRO_LABEL[a.tp]||"📦 Outros";
+        var macro=MACRO_LABEL[tipoAtivoDisplay(a)]||"📦 Outros";
         macroAtualTotal[macro]=(macroAtualTotal[macro]||0)+a.vA;
       });
 
@@ -17798,9 +17922,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var carteiraT=cli._ativosImport||[];
     var patReal=cli.patGorila||cli.pat||0;
     if(!patReal&&carteiraT.length>0)patReal=carteiraT.reduce(function(s,a){return s+(a.posR||a.qtd*a.pa||0)},0);
-    var TIPOS_L={acao:{l:"Ações BR",cor:"#34D399"},fii:{l:"FIIs",cor:"#A78BFA"},etf_int:{l:"ETF EUA",cor:"#A78BFA"},etf_eu:{l:"ETF Europa",cor:"#5FA8D3"},stock_us:{l:"Stocks US",cor:"#0F9D58"},reit:{l:"REITs",cor:"#FBBF24"},tesouro:{l:"Tesouro",cor:"#1976D2"},cdb:{l:"CDB",cor:"#0F9D58"},lci:{l:"LCI",cor:"#34D399"},lca:{l:"LCA",cor:"#34D399"},fundo_rf:{l:"Fundo RF",cor:"#38BDF8"},fundo_mm:{l:"Fundo Multi",cor:"#A78BFA"},fundo_acoes:{l:"Fundo Ações",cor:"#0F9D58"},prev:{l:"Previdência",cor:"#F472B6"},cripto:{l:"Cripto",cor:"#FBBF24"},caixa:{l:"Caixa",cor:"#5a5a6e"},outros:{l:"Outros",cor:"#5a5a6e"}};
+    var TIPOS_L={acao:{l:"Ações BR",cor:"#34D399"},bdr:{l:"BDRs",cor:"#22D3EE"},fii:{l:"FIIs",cor:"#A78BFA"},etf_int:{l:"ETF EUA",cor:"#A78BFA"},etf_eu:{l:"ETF Europa",cor:"#5FA8D3"},stock_us:{l:"Stocks US",cor:"#0F9D58"},reit:{l:"REITs",cor:"#FBBF24"},tesouro:{l:"Tesouro",cor:"#1976D2"},cdb:{l:"CDB",cor:"#0F9D58"},lci:{l:"LCI",cor:"#34D399"},lca:{l:"LCA",cor:"#34D399"},fundo_rf:{l:"Fundo RF",cor:"#38BDF8"},fundo_mm:{l:"Fundo Multi",cor:"#A78BFA"},fundo_acoes:{l:"Fundo Ações",cor:"#0F9D58"},prev:{l:"Previdência",cor:"#F472B6"},cripto:{l:"Cripto",cor:"#FBBF24"},caixa:{l:"Caixa",cor:"#5a5a6e"},outros:{l:"Outros",cor:"#5a5a6e"}};
     var classeMapT={};
-    carteiraT.forEach(function(a){var tp=a.tp||"outros";var v=a.posR||(a.qtd||0)*(a.pa||0)||0;if(!classeMapT[tp])classeMapT[tp]={tot:0,n:0};classeMapT[tp].tot+=v;classeMapT[tp].n++;});
+    carteiraT.forEach(function(a){var tp=a.tp?tipoAtivoDisplay(a):"outros";var v=a.posR||(a.qtd||0)*(a.pa||0)||0;if(!classeMapT[tp])classeMapT[tp]={tot:0,n:0};classeMapT[tp].tot+=v;classeMapT[tp].n++;});
     var classesT=Object.keys(classeMapT).map(function(k){return{k:k,tot:classeMapT[k].tot,n:classeMapT[k].n,info:TIPOS_L[k]||{l:k,cor:"#5a5a6e"}}}).sort(function(a,b){return b.tot-a.tot});
     var topAtivos=carteiraT.slice().sort(function(a,b){return(b.posR||b.qtd*b.pa||0)-(a.posR||a.qtd*a.pa||0)}).slice(0,5);
     var secPat=(patReal>0||carteiraT.length>0)?'<section class="page page-light">'
@@ -17822,7 +17946,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         +'</div></div>'
         +(topAtivos.length>0?'<div>'+eyebrow("TOP POSIÇÕES")
         +'<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">'
-        +topAtivos.map(function(a){var v=a.posR||a.qtd*a.pa||0;var pct=patReal>0?(v/patReal*100):0;var tp=TIPOS_L[a.tp||"outros"]||{l:a.tp||"—",cor:"#5a5a6e"};return'<div style="padding:8px 12px;background:#fff;border-radius:8px;border:1px solid rgba(10,22,40,0.06);box-shadow:0 1px 4px rgba(10,22,40,0.03)"><div style="display:flex;justify-content:space-between;align-items:center"><div><span style="font-weight:800;font-size:12px;color:#0A1628">'+esc(a.tk||"—")+'</span> <span style="font-size:9px;background:'+tp.cor+'1f;color:'+tp.cor+';padding:2px 6px;border-radius:4px;font-weight:700">'+tp.l+'</span></div><div style="text-align:right"><div style="font-size:12px;font-weight:800;color:#D4A328">'+fmt(v)+'</div><div style="font-size:9px;color:#8B9DC3">'+pct.toFixed(1)+'%</div></div></div></div>';}).join("")
+        +topAtivos.map(function(a){var v=a.posR||a.qtd*a.pa||0;var pct=patReal>0?(v/patReal*100):0;var tp=TIPOS_L[a.tp?tipoAtivoDisplay(a):"outros"]||{l:a.tp||"—",cor:"#5a5a6e"};return'<div style="padding:8px 12px;background:#fff;border-radius:8px;border:1px solid rgba(10,22,40,0.06);box-shadow:0 1px 4px rgba(10,22,40,0.03)"><div style="display:flex;justify-content:space-between;align-items:center"><div><span style="font-weight:800;font-size:12px;color:#0A1628">'+esc(a.tk||"—")+'</span> <span style="font-size:9px;background:'+tp.cor+'1f;color:'+tp.cor+';padding:2px 6px;border-radius:4px;font-weight:700">'+tp.l+'</span></div><div style="text-align:right"><div style="font-size:12px;font-weight:800;color:#D4A328">'+fmt(v)+'</div><div style="font-size:9px;color:#8B9DC3">'+pct.toFixed(1)+'%</div></div></div></div>';}).join("")
         +'</div></div>':'')
         +'</div>':"")
       +pageFooter(9,"Patrimônio — Visão Resumida",false)
@@ -18342,7 +18466,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     
     var classeMap={};
     carteira.forEach(function(a){
-      var tp=a.tp||"outros";
+      var tp=a.tp?tipoAtivoDisplay(a):"outros";
       var v=a.posR||(a.qtd||0)*(a.pa||0)||0;
       if(!classeMap[tp])classeMap[tp]={tot:0,n:0,nome:tp};
       classeMap[tp].tot+=v; classeMap[tp].n++;
@@ -18408,7 +18532,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         +'<colgroup><col class="c-cat"/><col class="c-desc"/><col class="c-val"/><col class="c-pct"/></colgroup>'
         +'<thead><tr><th>CLASSE</th><th>ATIVO</th><th class="ta-right">POSIÇÃO</th><th class="ta-right">% CARTEIRA</th></tr></thead><tbody>'
         +topAtivos.map(function(a){
-          var info=TIPOS_LABEL[a.tp]||{l:a.tp||"Outros",cor:"#5a5a6e"};
+          var info=TIPOS_LABEL[tipoAtivoDisplay(a)]||{l:a.tp||"Outros",cor:"#5a5a6e"};
           var v=a.posR||(a.qtd||0)*(a.pa||0)||0;
           return '<tr><td><span class="macro-pill" style="background:'+info.cor+'1f;color:'+info.cor+'">'+info.l+'</span></td>'
             +'<td><strong>'+esc(a.tk||a.nm||"—")+'</strong>'+(a.nm&&a.tk?' <span style="color:#8B9DC3;font-size:10px">'+esc(a.nm)+'</span>':'')+'</td>'
@@ -21194,11 +21318,11 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
             var byTax={isentos:[],acoes:[],fiis:[],rfRegressiva:[],etfBr:[],bdr:[],exterior:[],cripto:[],fundos:[],prev:[],outros:[]};
             enr.forEach(function(a){
               if(a.tp==="lci"||a.tp==="lca"||a.tp==="cri"||a.tp==="cra"||a.tp==="debi"||a.tp==="fundo_infra"||a.tp==="poupanca"||a.tp==="caixa")byTax.isentos.push(a);
-              else if(a.tp==="acao")byTax.acoes.push(a);
+              else if(a.tp==="acao"&&!cvEhBdr(a))byTax.acoes.push(a);
               else if(a.tp==="fii"||a.tp==="fiagro")byTax.fiis.push(a);
               else if(a.tp==="cdb"||a.tp==="lc"||a.tp==="tesouro"||a.tp==="deb"||a.tp==="coe")byTax.rfRegressiva.push(a);
               else if(a.tp==="etf_br")byTax.etfBr.push(a);
-              else if(a.tp==="bdr")byTax.bdr.push(a);
+              else if(a.tp==="bdr"||a.tp==="acao")byTax.bdr.push(a);
               else if(a.tp==="etf_int"||a.tp==="stock_us"||a.tp==="reit")byTax.exterior.push(a);
               else if(a.tp==="cripto")byTax.cripto.push(a);
               else if(a.tp==="fundo_rf"||a.tp==="fundo_mm"||a.tp==="fundo_acoes"||a.tp==="fundo_camb")byTax.fundos.push(a);
@@ -21554,7 +21678,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               /* === SÓ DEPOIS olha o tp cadastrado no _ativosImport === */
               var tp=tickerToTp[p.ativo]||"";
               if(tp==="fii")return {k:"fii",l:"FIIs",ic:"🏢",ord:1,c:"#38BDF8"};
-              if(tp==="acao")return {k:"acao",l:"Ações BR",ic:"🇧🇷",ord:2,c:"#2DD4A0"};
+              if(tp==="acao"&&!cvTkBdr(ativoUp))return {k:"acao",l:"Ações BR",ic:"🇧🇷",ord:2,c:"#2DD4A0"};
               if(tp==="etf_br")return {k:"etf_br",l:"ETFs BR",ic:"📊",ord:3,c:"#06B6D4"};
               if(tp==="fundo_infra")return {k:"fundo_infra",l:"FI-Infra",ic:"🛣️",ord:4,c:"#FBBF24"};
               if(tp==="fiagro")return {k:"fiagro",l:"FI-Agro",ic:"🌾",ord:5,c:"#10B981"};
@@ -21567,7 +21691,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
 
               /* === FALLBACKS POR PADRÃO DE TICKER === */
               
-              if(/^[A-Z]{4}3[2-9]$/.test(ativoUp))return {k:"bdr",l:"BDRs",ic:"🌐",ord:6,c:"#A78BFA"};
+              if(cvTkBdr(ativoUp))return {k:"bdr",l:"BDRs",ic:"🌐",ord:6,c:"#A78BFA"};
               
               if(/^[A-Z]{4}11$/.test(ativoUp))return {k:"fii",l:"FIIs",ic:"🏢",ord:1,c:"#38BDF8"};
               
@@ -44567,7 +44691,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v563</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>No Painel do Cliente, cada categoria de despesa abre as subcategorias com o que estourou, e o patrimônio aparece por instituição. "Ver como o cliente" também está no menu Ações da ficha.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v564</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>No Rebalanceamento, escolha em quais classes vai o aporte (ex.: só Renda Variável). As outras classes ficam como estão. BDRs (ex.: MSFT34) agora têm grupo próprio em Renda Variável, separado de Ações.</div></details></div></div>}
         </div>
       )}
 
@@ -44909,7 +45033,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '563';
+  var SW_VERSION = '564';
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
