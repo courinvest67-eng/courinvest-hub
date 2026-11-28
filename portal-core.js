@@ -517,6 +517,20 @@
     return nome;
   }
 
+  /* v564: BDR (ticker final 32–35, ex.: MSFT34, ou marcado como BDR) forma grupo próprio, separado de Ações. */
+  function ehBdr(a) {
+    if (!a) return false;
+    if (a.tp === "bdr") return true;
+    if (a.tp && a.tp !== "acao") return false;
+    if (/^[A-Z0-9]{4}3[2-5]$/.test(String(a.tk || "").trim().toUpperCase())) return true;
+    return /\bbdrs?\b/.test(fold((a._gSubCl || "") + " " + (a._gClasse || "")));
+  }
+  function classeDoAtivo(a) {
+    if (ehBdr(a)) return "Renda Variável · BDRs";
+    if (a && a.tp === "acao") return "Renda Variável · Ações";
+    return MACRO_LBL[TP_MACRO[a && a.tp] || "outros"];
+  }
+
   function instituicoesDeAtivos(ativos) {
     var grupos = {};
     var total = 0;
@@ -531,7 +545,7 @@
       grupos[nome].valor = round2(grupos[nome].valor + v);
       grupos[nome].ativos.push({
         nome: (redigir(a.nm || a.nome || a.tk || "Ativo").replace(/\s+-\s*$/, "").slice(0, 70) || "Ativo"),
-        classe: MACRO_LBL[TP_MACRO[a.tp] || "outros"],
+        classe: classeDoAtivo(a),
         valor: v
       });
       total = round2(total + v);
@@ -798,6 +812,8 @@
     topCategorias: topCategorias,
     mesParaPortal: mesParaPortal,
     alocacaoDeAtivos: alocacaoDeAtivos,
+    ehBdr: ehBdr,
+    classeDoAtivo: classeDoAtivo,
     instituicoesDeAtivos: instituicoesDeAtivos,
     detalharCategorias: detalharCategorias,
     semTaxaCourinvest: semTaxaCourinvest,
