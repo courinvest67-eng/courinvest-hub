@@ -286,6 +286,7 @@ document.addEventListener("DOMContentLoaded", function() {
 <script src="couri-core.js"></script>
 <script src="portal-core.js"></script>
 <script src="cotacoes-core.js"></script>
+<script src="vencimentos-core.js"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -3128,10 +3129,13 @@ function gerarNotificacoesReais(d){
     if(!c.sv||!c.sv.includes("patrimonio"))return;
     var ativos=c._ativosImport||[];
     ativos.forEach(function(a){
-      if(!a.venc)return;
-      var dVenc=new Date(a.venc);
+      /* v566: mesma data da aba Vencimentos (planilha, nome ou digitada) e conta de dias por calendário */
+      if(a._liquidado||!(a.posR>0)||RF_TYPES_VENC.indexOf(a.tp)<0)return;
+      var _rvN=null;try{_rvN=resolveVencAtivo(c,a)}catch(e){}
+      if(!_rvN)return;
+      var dVenc=new Date(_rvN.iso+"T12:00:00");
       if(isNaN(dVenc.getTime()))return;
-      var dias=diasEntre(hoje,dVenc);
+      var dias=diasAteVenc(_rvN.iso);
       if(dias<0||dias>90)return; 
       var nomeAt=a.nm||a.tk||"Ativo";
       var primeiroNome=String(c.nome||"").split(" ")[0];
@@ -5583,7 +5587,7 @@ function Dash({data:d,onSel:os,goTo}){
             if(!_rv)return;
             var d=new Date(_rv.iso+"T12:00:00");
             if(isNaN(d.getTime()))return;
-            var dias=Math.ceil((d-hoje)/86400000);
+            var dias=diasAteVenc(_rv.iso);
             if(dias>=0&&dias<=90){
               vencProximos.push({cliente:c.nome,clId:c.id,ativo:a.tk||a.nm,tipo:a.tp,valor:a.posR||0,venc:d,dias:dias,inst:a.inst});
             }
@@ -6464,7 +6468,7 @@ function rebCarteira(c,esc){
     var rgm=(c&&c.rebal&&c.rebal.regrupar)||{},keyA=(String(a.tk||"").trim()?String(a.tk).trim().toUpperCase()+"|":chaveVencAtivo(a)),ov=rgm[chaveVencAtivo(a)]||rgm[keyA];
     if(ov){var go=String(ov).split(":");cl=go[0];sb=(cl==="rv"||cl==="ext")?(go[1]||"outros"):null;ix=cl==="rf"?{id:go[1]||"out",est:false}:null}
     var rv=null;try{rv=resolveVencAtivo(c,a)}catch(e){}
-    var dias=null;if(rv&&rv.iso){dias=Math.ceil((new Date(rv.iso+"T12:00:00")-hoje)/86400000)}
+    var dias=null;if(rv&&rv.iso){dias=diasAteVenc(rv.iso)}
     var pm=(+a.qtd>0&&+a.pm>0)?(+a.qtd)*(+a.pm):0;
     var liq=rebLiquidez(a,dias);
     var sufC=a._dono==="C"?"#C":"";
@@ -40712,7 +40716,7 @@ function RfVencBar({dataAporte,dataVenc}){
   if(!dataAporte||!dataVenc)return null;
   var inicio=new Date(dataAporte+"T12:00:00"),fim=new Date(dataVenc+"T12:00:00"),hoje=new Date();
   var pct=Math.min(100,Math.max(0,((hoje-inicio)/(fim-inicio))*100));
-  var dias=Math.ceil((fim-hoje)/86400000);
+  var dias=diasAteVenc(dataVenc);
   var cor=dias<0?T.red:dias<30?"#E0A85C":T.green;
   return React.createElement("div",{style:{marginTop:8}},
     React.createElement("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:3}},
@@ -40858,7 +40862,7 @@ function RfCardAtivo({ativo,taxas,onEdit,onDelete,onAporte,onResgate}){
   var [exp,sExp]=useState(false);
   var tipo=RF_TIPOS_LISTA.find(function(t){return t.k===ativo.tp})||RF_TIPOS_LISTA[0];
   var saldo=rfCalcSaldo(ativo,taxas),rent=rfRentPct(ativo,taxas);
-  var dias=ativo.dataVenc?Math.ceil((new Date(ativo.dataVenc+"T12:00:00")-new Date())/86400000):null;
+  var dias=ativo.dataVenc?diasAteVenc(ativo.dataVenc):null;
   var sCor=dias===null?T.t3:dias<0?T.red:dias<30?"#E0A85C":T.green;
   var sLabel=dias===null?"Sem venc.":dias<0?"Vencido":dias===0?"Hoje":dias+"d";
   return React.createElement(Cd,{style:{padding:0,overflow:"hidden"}},
@@ -40945,7 +40949,7 @@ function ModuloRendaFixa({c,dispatch,taxasBCB,taxaBCBStatus}){
   var totalAt=rendaFixa.reduce(function(s,a){return s+rfCalcSaldo(a,taxasBCB);},0);
   var ganho=totalAt-totalAp;
   var isentos=rendaFixa.filter(function(a){var t=RF_TIPOS_LISTA.find(function(t){return t.k===a.tp;});return t&&t.isento;}).reduce(function(s,a){return s+rfCalcSaldo(a,taxasBCB);},0);
-  var venc30=rendaFixa.filter(function(a){var d=a.dataVenc?Math.ceil((new Date(a.dataVenc+"T12:00:00")-new Date())/86400000):null;return d!==null&&d>=0&&d<=30;}).length;
+  var venc30=rendaFixa.filter(function(a){var d=a.dataVenc?diasAteVenc(a.dataVenc):null;return d!==null&&d>=0&&d<=30;}).length;
   var tiposP=[...new Set(rendaFixa.map(function(a){return a.tp;}))];
 
   return React.createElement("div",null,
@@ -41621,6 +41625,16 @@ function gerarRelatorioGFModeloHtml(c,opts){
    com busca, filtro por tipo de ativo e exportação pra Excel — pensada pra virar rotina de
    "o que preciso ligar pro cliente essa semana pra decidir reinvestir". */
 var RF_TYPES_VENC=["cdb","lci","lca","lc","cri","cra","tesouro","deb","debi","coe"];
+/* v566 — dias de calendário até o vencimento (vence hoje = 0). Antes a conta usava meio-dia da data
+   menos a meia-noite de hoje com arredondamento para cima, e um título que vencia HOJE aparecia como
+   "1D RESTANTES". Agora compara só as datas, no fuso de São Paulo (vencimentos-core.js). */
+function diasAteVenc(iso){
+  if(!iso)return null;
+  if(iso instanceof Date){if(isNaN(iso.getTime()))return null;iso=iso.getFullYear()+"-"+String(iso.getMonth()+1).padStart(2,"0")+"-"+String(iso.getDate()).padStart(2,"0");}
+  if(typeof VencCore!=="undefined")return VencCore.diasAte(String(iso).slice(0,10));
+  var h=new Date();h.setHours(0,0,0,0);var m=String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);if(!m)return null;
+  return Math.round((new Date(+m[1],+m[2]-1,+m[3])-h)/86400000);
+}
 
 /* v530 — Datas de vencimento "à prova de formato". O import do Gorila lê a planilha com raw:true, então uma
    célula de data do Excel chega como NÚMERO SERIAL (ex.: 46310) — que antes era gravado como texto "46310"
@@ -42352,7 +42366,7 @@ function coletarVencimentosRF(clientes,taxasBCB){
       diag.rfComData++;
       if(rv.origem==="planilha")diag.rfPlanilha++;else if(rv.origem==="nome")diag.rfNome++;else diag.rfManual++;
       var dt=new Date(rv.iso+"T12:00:00");
-      var dias=Math.ceil((dt-hoje)/86400000);
+      var dias=diasAteVenc(rv.iso);
       var pr=parseProdutoRF(a);
       var emMan=c.emissorManual&&c.emissorManual[chaveVencAtivo(a)];
       var aplic=(a.qtd>0&&a.pm>0)?a.qtd*a.pm:0;
@@ -42364,7 +42378,7 @@ function coletarVencimentosRF(clientes,taxasBCB){
       var iso=normVencData(a.dataVenc);
       if(!iso){diag.nativosSemData++;return}
       var dt=new Date(iso+"T12:00:00");
-      var dias=Math.ceil((dt-hoje)/86400000);
+      var dias=diasAteVenc(iso);
       var tInfo=RF_TIPOS_LISTA.find(function(t){return t.k===a.tp});
       lista.push({id:"n_"+a.id,clienteId:c.id,cliente:c.nome,ativo:a.nm||a.tk||"Ativo RF",ativoRaw:a.nm||a.tk||"",taxaTxt:(a.taxa!=null&&a.taxa!==""?(a.indexador==="cdi"||a.indexador==="selic"?a.taxa+"% do "+String(a.indexador).toUpperCase():a.indexador==="pre"?a.taxa+"% a.a.":String(a.indexador||"").toUpperCase()+" + "+a.taxa+"%"):""),indexador:"",codigo:"",emissor:a.emissor||"",emissorManual:false,subClasse:"",aplicado:+a.valorAporte||0,ganhoPct:null,tipo:a.tp,tipoLabel:tInfo?tInfo.l:a.tp,ic:tInfo?tInfo.ic:"📄",cor:tInfo?tInfo.cor:T.t3,isento:tInfo?tInfo.isento:false,inst:a.inst||"—",valor:rfCalcSaldo(a,taxasBCB),vencDate:dt,dias:dias,fonte:"nativo",origemData:"manual",idxLabel:rfLabelIdx(a)});
     });
@@ -42752,6 +42766,191 @@ function SimuladoresView(){
   );
 }
 
+/* ════════════ v566 — AVISOS PUSH (celular e tablet do consultor) ════════════
+   O aparelho se registra em push_tokens (um documento por aparelho, com o nome escolhido).
+   A Cloud Function "vencimentosDiario" (functions/index.js) manda os avisos todo dia às 8h.
+   "pushPedido" (callable) atende os botões do Hub: teste e resumo do dia.
+   Só o e-mail do consultor grava nessas coleções (firestore.rules). Nada vai para clientes. */
+var CV_PUSH_LS="courinvest_fcm_v1";
+function cvPushAmbiente(){
+  var ua=(typeof navigator!=="undefined"&&navigator.userAgent)||"";
+  var ipadOS=/Macintosh/.test(ua)&&typeof navigator!=="undefined"&&navigator.maxTouchPoints>1;
+  var ios=/iPhone|iPad|iPod/.test(ua)||ipadOS;
+  var tablet=/iPad/.test(ua)||ipadOS||(/Android/.test(ua)&&!/Mobile/.test(ua));
+  var standalone=(typeof navigator!=="undefined"&&navigator.standalone===true)||(typeof window!=="undefined"&&window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches);
+  var temNotif=typeof Notification!=="undefined";
+  var suportado=temNotif&&typeof navigator!=="undefined"&&("serviceWorker" in navigator)&&typeof window!=="undefined"&&!!window.firebase&&!!firebase.messaging&&(function(){try{return firebase.messaging.isSupported()}catch(e){return false}})();
+  return {ua:ua,ios:ios,android:/Android/.test(ua),tablet:tablet,standalone:!!standalone,suportado:!!suportado,permissao:temNotif?Notification.permission:"indisponivel",
+    plataforma:ios?(tablet?"iPad":"iPhone"):/Android/.test(ua)?(tablet?"Tablet Android":"Celular Android"):"Computador"};
+}
+function cvPushLocal(){try{return JSON.parse(localStorage.getItem(CV_PUSH_LS)||"null")}catch(e){return null}}
+/* Pede permissão (se precisar), registra o service worker de push e grava o aparelho. Devolve o token. */
+function cvRegistrarPush(vapid,nome,email){
+  var amb=cvPushAmbiente();
+  if(amb.ios&&!amb.standalone)return Promise.reject(new Error("No iPhone e no iPad o aviso só funciona com o Hub instalado: toque em Compartilhar › Adicionar à Tela de Início e abra o Hub pelo ícone."));
+  if(!amb.suportado)return Promise.reject(new Error("Este navegador não recebe push. No Android use o Chrome; no iPhone/iPad, iOS 16.4 ou mais novo com o Hub instalado na Tela de Início."));
+  if(!vapid)return Promise.reject(new Error("Falta a chave Web Push (VAPID) do Firebase. Cole a chave no campo abaixo (passo único)."));
+  if(!window._fbDB)return Promise.reject(new Error("Sem conexão com o Firebase."));
+  var permP=Notification.permission==="granted"?Promise.resolve("granted"):Notification.requestPermission();
+  return Promise.resolve(permP).then(function(p){
+    if(p!=="granted")throw new Error(p==="denied"?"As notificações estão bloqueadas para o Hub neste aparelho. Libere em Ajustes › Notificações (iPhone/iPad) ou no cadeado da barra de endereço (Android) e tente de novo.":"Permissão de notificação não concedida.");
+    return navigator.serviceWorker.register("firebase-messaging-sw.js",{scope:"firebase-cloud-messaging-push-scope"});
+  }).then(function(reg){
+    return firebase.messaging().getToken({vapidKey:vapid,serviceWorkerRegistration:reg});
+  }).then(function(token){
+    if(!token)throw new Error("o Firebase não devolveu o código do aparelho");
+    var nm=String(nome||"").trim()||amb.plataforma;
+    var doc={token:token,email:String(email||"").toLowerCase(),nome:nm.slice(0,40),plataforma:amb.plataforma,instalado:amb.standalone,ua:amb.ua.slice(0,160),ativo:true,atualizadoEm:Date.now()};
+    return window._fbDB.collection("push_tokens").doc(token).set(doc,{merge:true}).then(function(){
+      try{localStorage.setItem(CV_PUSH_LS,JSON.stringify({token:token,t:Date.now(),nome:nm}))}catch(e){}
+      return token;
+    });
+  }).catch(function(e){
+    var m=String((e&&e.message)||e);
+    if(/permission|insufficient/i.test(m))m="O Firestore recusou o cadastro do aparelho — falta publicar o firestore.rules da v566. Detalhe: "+m;
+    else if(/404|not found|firebase-messaging-sw|bad HTTP response/i.test(m))m="Não achei o arquivo firebase-messaging-sw.js ao lado do index.html — ele vem na v566; confira se a versão foi publicada. Detalhe: "+m;
+    throw new Error(m);
+  });
+}
+var CV_PUSH_FN="https://us-central1-dashboard-courinvest.cloudfunctions.net/pushPedido";
+/* Chama a função pushPedido (teste, resumo do dia). Resposta: {status:"enviado",ok,aparelhos} ou {status:"erro"|"sem_rotina",erro}. */
+function cvPedirPush(tipo){
+  var u=window._fbAuth&&window._fbAuth.currentUser;
+  if(!u)return Promise.reject(new Error("Entre no Hub primeiro."));
+  return u.getIdToken().then(function(tok){
+    return fetch(CV_PUSH_FN,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+tok},body:JSON.stringify({data:{tipo:tipo}})});
+  }).then(function(res){
+    if(res.status===404)return {status:"sem_rotina"};
+    return res.json().then(function(j){
+      if(j&&j.result)return j.result;
+      return {status:"erro",erro:(j&&j.error&&j.error.message)||("HTTP "+res.status)};
+    },function(){return {status:res.ok?"erro":"sem_rotina",erro:"HTTP "+res.status}});
+  }).catch(function(e){
+    /* sem a função publicada o navegador costuma acusar CORS/rede */
+    return {status:"sem_rotina",erro:String((e&&e.message)||e)};
+  });
+}
+function cvListarAparelhos(){
+  if(!window._fbDB)return Promise.resolve([]);
+  return window._fbDB.collection("push_tokens").get().then(function(sn){return sn.docs.map(function(d){return Object.assign({_id:d.id},d.data())}).sort(function(a,b){return (b.atualizadoEm||0)-(a.atualizadoEm||0)})});
+}
+function cvRemoverAparelho(id){
+  if(!window._fbDB)return Promise.resolve();
+  var loc=cvPushLocal();if(loc&&loc.token===id){try{localStorage.removeItem(CV_PUSH_LS)}catch(e){}}
+  return window._fbDB.collection("push_tokens").doc(id).delete();
+}
+function cvLerStatusPush(){
+  if(!window._fbDB)return Promise.resolve(null);
+  return window._fbDB.collection("push_status").doc("vencimentos").get().then(function(sn){
+    var st=sn.exists?sn.data():null;
+    try{localStorage.setItem("courinvest_push_srv",JSON.stringify({t:Date.now(),ultima:st&&st.ultimaExecucao||0}))}catch(e){}
+    return st;
+  });
+}
+/* A rotina das 8h rodou nas últimas 36 h? Se não, o Hub continua avisando ao abrir (reserva). */
+function cvPushServidorAtivo(){
+  try{var x=JSON.parse(localStorage.getItem("courinvest_push_srv")||"null");return !!(x&&x.ultima&&(Date.now()-x.ultima)<36*3600*1000)}catch(e){return false}
+}
+
+function AvisosPushCard({data:d,dispatch:dp,itens,preview}){
+  var email=((window._fbAuth&&window._fbAuth.currentUser&&window._fbAuth.currentUser.email)||"").toLowerCase();
+  var vapid=(d.config&&d.config.fcmVapidKey)||(preview&&window._cvPreviewPush?"pre-visualizacao":"");
+  var amb=cvPushAmbiente();
+  var loc=cvPushLocal();
+  var [nome,sNome]=useState((loc&&loc.nome)||(amb.tablet?"Tablet":amb.plataforma==="Computador"?"Computador":"Celular"));
+  var [vapidTxt,sVapidTxt]=useState("");
+  var [est,sEst]=useState({tipo:"",msg:""});
+  var [ocupado,sOcupado]=useState(false);
+  var [aparelhos,sAparelhos]=useState(preview?(window._cvPreviewPush&&window._cvPreviewPush.aparelhos)||[]:null);
+  var [status,sStatus]=useState(preview?(window._cvPreviewPush&&window._cvPreviewPush.status)||null:undefined);
+  var [aberto,sAberto]=useState(!(loc&&loc.token));
+  var recarregar=function(){
+    if(preview)return;
+    cvListarAparelhos().then(sAparelhos).catch(function(e){sAparelhos([]);});
+    cvLerStatusPush().then(function(x){sStatus(x)}).catch(function(){sStatus(null)});
+  };
+  useEffect(function(){recarregar()},[]);
+  var meuToken=preview?(window._cvPreviewPush&&window._cvPreviewPush.meuToken):(loc&&loc.token);
+  var ativoAqui=!!(meuToken&&(aparelhos||[]).some(function(a){return a._id===meuToken}));
+  var ativar=function(){
+    if(preview){sEst({tipo:"ok",msg:"Pré-visualização: neste modo nada é gravado."});return}
+    sOcupado(true);sEst({tipo:"",msg:"Pedindo permissão e cadastrando este aparelho…"});
+    cvRegistrarPush(vapid,nome,email).then(function(){sEst({tipo:"ok",msg:"✅ Pronto! Este aparelho vai receber os avisos de vencimento. Toque em \"Enviar teste\" para conferir."});recarregar()})
+      .catch(function(e){sEst({tipo:"erro",msg:String((e&&e.message)||e)})}).then(function(){sOcupado(false)});
+  };
+  var pedir=function(tipo,txtOk){
+    if(preview){sEst({tipo:"ok",msg:"Pré-visualização: neste modo nada é enviado."});return}
+    sOcupado(true);sEst({tipo:"",msg:"Enviando…"});
+    cvPedirPush(tipo).then(function(r){
+      if(r.status==="enviado"){sEst({tipo:r.aparelhos?"ok":"erro",msg:r.aparelhos?txtOk+" ("+(r.ok||0)+" de "+r.aparelhos+" aparelho"+(r.aparelhos===1?"":"s")+").":"Nenhum aparelho ativado ainda. Use o passo 4 no celular e no tablet."});}
+      else if(r.status==="erro")sEst({tipo:"erro",msg:"A rotina respondeu com erro: "+(r.erro||"")});
+      else sEst({tipo:"erro",msg:"A rotina do Firebase ainda não foi publicada (passo 3). O aparelho já fica cadastrado e passa a receber assim que ela for ao ar."});
+      recarregar();
+    }).catch(function(e){sEst({tipo:"erro",msg:String((e&&e.message)||e)})}).then(function(){sOcupado(false)});
+  };
+  var remover=function(a){
+    if(preview)return;
+    if(!confirm("Parar de mandar avisos para \""+(a.nome||a.plataforma||"aparelho")+"\"?"))return;
+    cvRemoverAparelho(a._id).then(recarregar);
+  };
+  var hojeAv=(typeof VencCore!=="undefined")?VencCore.planejarAvisos(itens||[],null):[];
+  var etapaTxt={d30:"30 dias antes",d7:"7 dias antes",d0:"no dia",v1:"vencido",v3:"vencido",v7:"vencido"};
+  var quando=function(ts){if(!ts)return "—";var dt=new Date(ts);return dt.toLocaleDateString("pt-BR")+" "+dt.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});};
+  var srvOk=status&&status.ultimaExecucao&&(Date.now()-status.ultimaExecucao)<36*3600*1000;
+  var btn=function(cor){return {padding:"9px 14px",borderRadius:10,border:"1px solid "+cor+"55",background:cor+"1c",color:cor,fontSize:12,fontWeight:800,cursor:ocupado?"wait":"pointer"}};
+  var passo=function(n,ok,titulo,corpo){return (
+    <div style={{display:"flex",gap:10,padding:"8px 0",borderTop:"1px solid "+T.bdrL}}>
+      <div style={{width:22,height:22,borderRadius:11,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:800,background:ok?"rgba(16,185,129,0.15)":"var(--wa05)",color:ok?"var(--c-mint)":T.t3}}>{ok?"✓":n}</div>
+      <div style={{flex:1,minWidth:0}}><div style={{fontSize:12,fontWeight:800,color:T.t1}}>{titulo}</div><div style={{fontSize:11,color:T.t3,lineHeight:1.5,marginTop:2}}>{corpo}</div></div>
+    </div>)};
+  return (
+    <Cd style={{padding:"14px 16px",marginBottom:14,borderColor:ativoAqui?"rgba(16,185,129,0.35)":"rgba(var(--gold-rgb),0.35)"}} hov={false}>
+      <div id="cv-avisos-push" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10,flexWrap:"wrap"}}>
+        <div style={{flex:"1 1 260px",minWidth:0}}>
+          <div style={{fontSize:13,fontWeight:800,color:T.t1}}>🔔 Avisos no celular e no tablet</div>
+          <div style={{fontSize:11.5,color:T.t3,marginTop:3,lineHeight:1.5}}>Todo dia às 8h: o que vence em 30 dias, em 7 dias, no dia e o que venceu e ainda não foi reinvestido. Chega com o app fechado. Só nos seus aparelhos, nunca para o cliente.</div>
+        </div>
+        <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+          <span style={{fontSize:10.5,fontWeight:800,padding:"4px 9px",borderRadius:20,background:ativoAqui?"rgba(16,185,129,0.14)":"var(--wa05)",color:ativoAqui?"var(--c-mint)":T.t3}}>{ativoAqui?"✅ Ativo neste aparelho":"Neste aparelho: desligado"}</span>
+          <span style={{fontSize:10.5,fontWeight:800,padding:"4px 9px",borderRadius:20,background:srvOk?"rgba(16,185,129,0.14)":"rgba(224,168,92,0.14)",color:srvOk?"var(--c-mint)":"var(--c-amber)"}}>{srvOk?"Rotina das 8h: ok":"Rotina das 8h: aguardando publicação"}</span>
+          <button onClick={function(){sAberto(!aberto)}} style={{background:"transparent",border:"none",color:T.gold,fontSize:11,fontWeight:800,cursor:"pointer"}}>{aberto?"Fechar ▲":"Abrir ▼"}</button>
+        </div>
+      </div>
+      {aberto&&<div style={{marginTop:10}}>
+        {passo(1,amb.standalone||!amb.ios,amb.ios?"Instale o Hub na Tela de Início":"Use o Chrome (ou instale o app)",amb.ios?"No Safari: Compartilhar › Adicionar à Tela de Início. Abra o Hub pelo ícone novo e volte aqui. (iPhone/iPad com iOS 16.4 ou mais novo.)":"No Android: menu ⋮ › Instalar app (ou Adicionar à tela inicial). Funciona também no Chrome do computador.")}
+        {passo(2,!!vapid,"Chave Web Push do Firebase (uma vez só)",vapid?"Chave salva. Vale para todos os aparelhos.":<span>Firebase › Configurações do projeto › Cloud Messaging › Certificados push da Web › Gerar par de chaves. Cole a chave aqui:
+          <span style={{display:"flex",gap:6,marginTop:6}}><input value={vapidTxt} onChange={function(e){sVapidTxt(e.target.value)}} placeholder="Chave pública (começa com B…)" style={{flex:1,minWidth:0,padding:"7px 9px",borderRadius:8,border:"1px solid "+T.bdrL,background:T.card,color:T.t1,fontSize:11}}/>
+          <button onClick={function(){var v=vapidTxt.trim();if(v.length>40){dp({t:"CONFIG_SET",p:{key:"fcmVapidKey",value:v}});sVapidTxt("")}else sEst({tipo:"erro",msg:"Essa chave parece curta demais."})}} style={btn(T.gold)}>Salvar</button></span></span>)}
+        {passo(3,srvOk,"Rotina diária no Firebase",srvOk?"Última execução: "+quando(status.ultimaExecucao)+" · "+(status.avisosHoje||0)+" aviso(s) · entregue em "+(status.entregues||0)+" envio(s) para "+(status.aparelhos||0)+" aparelho(s).":"Publicada uma vez com \"firebase deploy\" (instruções no CHANGELOG-v566). Até lá, o Hub avisa quando é aberto.")}
+        {passo(4,ativoAqui,"Ative este aparelho",<span>
+          <span style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center",marginTop:6}}>
+            <input value={nome} onChange={function(e){sNome(e.target.value)}} placeholder="Nome do aparelho (ex.: Celular do Igor)" style={{flex:"1 1 180px",minWidth:0,padding:"8px 10px",borderRadius:8,border:"1px solid "+T.bdrL,background:T.card,color:T.t1,fontSize:12}}/>
+            <button disabled={ocupado} onClick={ativar} style={btn(T.gold)}>{ativoAqui?"🔄 Atualizar este aparelho":"🔔 Ativar notificações neste aparelho"}</button>
+          </span></span>)}
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
+          <button disabled={ocupado} onClick={function(){pedir("teste","✅ Teste enviado. Deve chegar em segundos")}} style={btn(T.cyan)}>📨 Enviar teste</button>
+          <button disabled={ocupado} onClick={function(){pedir("resumo_vencimentos","✅ Resumo de hoje enviado")}} style={btn(T.cyan)}>⏰ Mandar resumo de hoje</button>
+        </div>
+        {est.msg&&<div style={{marginTop:8,fontSize:11.5,lineHeight:1.5,color:est.tipo==="erro"?T.red:est.tipo==="ok"?"var(--c-mint)":T.t2}}>{est.msg}</div>}
+        <div style={{marginTop:12,fontSize:11,fontWeight:800,color:T.t2}}>Aparelhos que recebem · {(aparelhos||[]).length}</div>
+        {aparelhos===null?<div style={{fontSize:11,color:T.t3,marginTop:4}}>Carregando…</div>:(aparelhos.length===0?<div style={{fontSize:11,color:T.t3,marginTop:4}}>Nenhum ainda. Ative no celular e no tablet (passo 4 em cada um).</div>:aparelhos.map(function(a){return (
+          <div key={a._id} style={{display:"flex",alignItems:"center",gap:10,padding:"7px 0",borderTop:"1px solid "+T.bdrL}}>
+            <span style={{fontSize:17}}>{/iPad|Tablet/.test(a.plataforma||"")?"📟":a.plataforma==="Computador"?"💻":"📱"}</span>
+            <div style={{flex:1,minWidth:0}}><div style={{fontSize:12,fontWeight:700,color:T.t1}}>{a.nome||a.plataforma}{a._id===meuToken&&<span style={{marginLeft:6,fontSize:9.5,color:"var(--c-mint)",fontWeight:800}}>ESTE APARELHO</span>}</div><div style={{fontSize:10.5,color:T.t3}}>{a.plataforma||""} · cadastrado em {quando(a.atualizadoEm)}</div></div>
+            <button onClick={function(){remover(a)}} style={{background:"transparent",border:"1px solid "+T.bdr,borderRadius:8,color:T.t3,fontSize:10.5,padding:"4px 8px",cursor:"pointer"}}>Remover</button>
+          </div>)}))}
+        <div style={{marginTop:12,fontSize:11,fontWeight:800,color:T.t2}}>O que sairia na próxima rodada · {hojeAv.length}</div>
+        {hojeAv.length===0?<div style={{fontSize:11,color:T.t3,marginTop:4}}>Nada para avisar hoje.</div>:hojeAv.slice(0,6).map(function(av){var t=VencCore.textoAviso(av);return (
+          <div key={av.id} style={{padding:"7px 10px",marginTop:6,borderRadius:10,background:"var(--wa03)",border:"1px solid "+T.bdrL}}>
+            <div style={{fontSize:11.5,fontWeight:800,color:T.t1}}>{t.titulo}</div>
+            <div style={{fontSize:10.5,color:T.t3,marginTop:2,lineHeight:1.45}}>{t.corpo}</div>
+          </div>)})}
+        {hojeAv.length>6&&<div style={{fontSize:10.5,color:T.t3,marginTop:6}}>Acima de 4 no mesmo dia, os 3 mais urgentes saem sozinhos e o resto chega num resumo. Cada etapa chega uma vez só por título.</div>}
+      </div>}
+    </Cd>
+  );
+}
+
 function VencimentosView({data:d,dispatch:dp,taxasBCB,taxaBCBStatus,onGoClient}){
   var [periodo,sPeriodo]=useState("90");
   var [tipoF,sTipoF]=useState("todos");
@@ -42831,7 +43030,7 @@ function VencimentosView({data:d,dispatch:dp,taxasBCB,taxaBCBStatus,onGoClient})
       var iso=op.vencIso||"";
       var dt=iso?new Date(iso+"T12:00:00"):new Date();
       var hoje0=new Date();hoje0.setHours(0,0,0,0);
-      var dias=Math.ceil((dt-hoje0)/86400000);
+      var dias=iso?diasAteVenc(iso):0;
       filaReinvestir.push({id:"op_"+c.id+"_"+chave,clienteId:c.id,cliente:c.nome,ativo:op.ativo||chave,ativoRaw:op.ativo||"",tipo:op.tipo||"cdb",tipoLabel:op.tipoLabel||"Renda fixa",ic:op.ic||"📄",inst:op.inst||"—",valor:op.valor||0,vencDate:dt,dias:dias,fonte:"acompanhamento",origemData:"acompanhamento",chave:chave,saiuDaCarteira:true,emissor:op.emissor||"",taxaTxt:"",codigo:"",idxLabel:null,isento:false,ganhoPct:null,aplicado:0,_st:op.status||"contatar",_dest:op.destino||""});
     });
   });
@@ -42847,7 +43046,10 @@ function VencimentosView({data:d,dispatch:dp,taxasBCB,taxaBCBStatus,onGoClient})
 
   var vencidos=todos.filter(function(v){return v.dias<0});
   var venc30=todos.filter(function(v){return v.dias>=0&&v.dias<=30});
+  var venc60=todos.filter(function(v){return v.dias>=0&&v.dias<=60});
   var venc90=todos.filter(function(v){return v.dias>=0&&v.dias<=90});
+  /* v566: itens no formato do vencimentos-core (mesma base da Cloud Function das 8h) para a prévia dos avisos */
+  var itensAviso=React.useMemo(function(){return (typeof VencCore!=="undefined")?VencCore.coletarItens(d.cl||[],null):[];},[d.cl]);
   var valorTotal=todos.reduce(function(s,v){return s+v.valor},0);
   var tiposPresentes=[...new Set(todos.map(function(v){return v.tipo}))];
 
@@ -42902,11 +43104,14 @@ function VencimentosView({data:d,dispatch:dp,taxasBCB,taxaBCBStatus,onGoClient})
       </div>
 
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10,marginBottom:18}}>
-        <KCard label="Vencidos" valor={String(vencidos.length)} sub={fm(vencidos.reduce(function(s,v){return s+v.valor},0))} cor={T.red} ic="⛔" compact onClick={function(){sPeriodo("vencidos")}}/>
+        <KCard label="Vencidos sem reinvestir" valor={String(filaReinvestir.length)} sub={fm(filaReinvestir.reduce(function(s,v){return s+(v.valor||0)},0))} cor={T.red} ic="⛔" compact onClick={function(){sPeriodo("vencidos")}}/>
         <KCard label="Vence em 30 dias" valor={String(venc30.length)} sub={fm(venc30.reduce(function(s,v){return s+v.valor},0))} cor={"#E0A85C"} ic="⏰" compact onClick={function(){sPeriodo("30")}}/>
+        <KCard label="Vence em 60 dias" valor={String(venc60.length)} sub={fm(venc60.reduce(function(s,v){return s+v.valor},0))} cor={"#C9A155"} ic="🗓️" compact onClick={function(){sPeriodo("60")}}/>
         <KCard label="Vence em 90 dias" valor={String(venc90.length)} sub={fm(venc90.reduce(function(s,v){return s+v.valor},0))} cor={T.cyan} ic="📅" compact onClick={function(){sPeriodo("90")}}/>
         <KCard label="Total monitorado" valor={fm(valorTotal)} sub={todos.length+" ativo"+(todos.length!==1?"s":"")+" ao todo"} cor={T.gold} ic="💰" compact onClick={function(){sPeriodo("todos")}}/>
       </div>
+
+      <AvisosPushCard data={d} dispatch={dp} itens={itensAviso} preview={!!window._cvPreview}/>
 
       <Cd style={{padding:"14px 16px",marginBottom:14,borderColor:filaReinvestir.length?"rgba(185,28,28,0.35)":T.bdr}} hov={false}>
         <div style={{fontSize:13,fontWeight:800,color:T.t1,marginBottom:4}}>Fila até confirmar o reinvestimento · {filaReinvestir.length}</div>
@@ -44028,6 +44233,25 @@ function cvMontarPreview(){
       {id:"c2",instituicao:"Clear",tipo:"informe",rotulo:"Informe de rendimentos — Clear",origem:"carteira",status:"conferido",nota:""}
     ]}
   };
+  /* v566: ?vencdemo=1 — vencimentos fictícios para a tela de Vencimentos e os avisos (dados inventados) */
+  if(/[?&]vencdemo=1(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
+    paula.nome="Patrícia Nogueira";allan.nome="Alberto Ramos";marcos.nome="Marcelo Teixeira";
+    paula._ativosImport=[
+      {tk:"CDB BANCO AURORA 104% CDI",nm:"CDB 104% CDI BANCO AURORA "+iso(0).split("-").reverse().join("/"),tp:"cdb",inst:"XP Investimentos",posR:62400,qtd:1,pm:50000,venc:iso(0)},
+      {tk:"LCA BANCO CAMPO 93% CDI",nm:"LCA 93% CDI BANCO CAMPO",tp:"lca",inst:"BTG Pactual",posR:38150,venc:iso(6)},
+      {tk:"CAIXA XP",nm:"Saldo em conta",tp:"caixa",inst:"XP Investimentos",posR:5200}
+    ];
+    allan._ativosImport=[
+      {tk:"CRI LOGISTICA SUL IPCA+6,1%",nm:"CRI LOGÍSTICA SUL IPCA + 6.1%",tp:"cri",inst:"Itaú",posR:91800,venc:iso(28)},
+      {tk:"TESOURO IPCA+ 2029",nm:"Tesouro IPCA+ 2029",tp:"tesouro",inst:"Itaú",posR:120500,venc:iso(52)},
+      {tk:"DEB ENERGIA NORTE 12,4% a.a.",nm:"DEB ENERGIA NORTE 12.4% a.a.",tp:"deb",inst:"Itaú",posR:44300,venc:iso(83)}
+    ];
+    allan.vencOperacional={"CDB BANCO VALE 112% CDI|Itaú":{status:"contatar",destino:"",vencIso:iso(-3),ativo:"CDB 112% CDI Banco Vale",tipo:"cdb",tipoLabel:"CDB",ic:"🏦",inst:"Itaú",valor:57300,emissor:"Banco Vale",atualizadoEm:new Date().toISOString()}};
+    marcos._ativosImport=[{tk:"LCI BANCO HORIZONTE 95% CDI",nm:"LCI 95% CDI BANCO HORIZONTE",tp:"lci",inst:"Inter",posR:26700,venc:iso(14)}];
+    window._cvPreviewPush={meuToken:"demo_celular",
+      aparelhos:[{_id:"demo_celular",nome:"Celular do Igor",plataforma:"iPhone",atualizadoEm:Date.now()-2*3600*1000},{_id:"demo_tablet",nome:"Tablet",plataforma:"Tablet Android",atualizadoEm:Date.now()-26*3600*1000}],
+      status:{ultimaExecucao:new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate(),8,0).getTime(),avisosHoje:4,entregues:8,aparelhos:2}};
+  }
   if(/[?&]ficha=controle(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
     var dv=new Date(hoje.getFullYear()+2,hoje.getMonth(),hoje.getDate());
     var isoViagem=dv.getFullYear()+"-"+String(dv.getMonth()+1).padStart(2,"0")+"-"+String(dv.getDate()).padStart(2,"0");
@@ -44666,42 +44890,38 @@ function App({authUser,preview}){
   const[vapidTxt,sVapidTxt]=useState("");
   var fcmVapid=(d.config&&d.config.fcmVapidKey)||"";
   const registrarPushFCM=function(silencioso){
-    var falha=function(m){if(!silencioso)sFcmEst({status:"erro",msg:m});return null};
-    var ua=navigator.userAgent||"";
-    var ios=/iPhone|iPad|iPod/.test(ua),standalone=(window.navigator.standalone===true)||(window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches);
-    if(ios&&!standalone)return falha("No iPhone o push só funciona com o app instalado: toque em Compartilhar › Adicionar à Tela de Início e abra o Hub por esse ícone.");
-    if(typeof Notification==="undefined"||!("serviceWorker" in navigator)||!window.firebase||!firebase.messaging||!firebase.messaging.isSupported())return falha("Este navegador não suporta push. Use o Chrome (Android/computador) ou instale o app na Tela de Início (iPhone).");
-    if(Notification.permission!=="granted")return falha("Permita as notificações deste site primeiro.");
-    if(!fcmVapid)return falha("Falta a chave Web Push (VAPID) do Firebase — cole-a no campo abaixo.");
-    if(!window._fbDB)return falha("Sem conexão com o Firebase.");
-    return navigator.serviceWorker.register("firebase-messaging-sw.js",{scope:"firebase-cloud-messaging-push-scope"}).then(function(reg){
-      return firebase.messaging().getToken({vapidKey:fcmVapid,serviceWorkerRegistration:reg});
-    }).then(function(token){
-      if(!token)throw new Error("o Firebase não devolveu o código do aparelho");
-      var u=(window._fbAuth&&window._fbAuth.currentUser)||{};
-      return window._fbDB.collection("push_tokens").doc(token).set({token:token,email:u.email||"",plataforma:ios?"iOS":/Android/.test(ua)?"Android":"Computador",ua:ua.slice(0,160),atualizadoEm:Date.now()},{merge:true}).then(function(){
-        try{localStorage.setItem("courinvest_fcm_v1",JSON.stringify({token:token,t:Date.now()}))}catch(e){}
-        sFcmEst({status:"ok",msg:""});return token;
-      });
-    }).catch(function(e){
-      var m=String((e&&e.message)||e);
-      if(/permission|insufficient/i.test(m))m="O Firestore bloqueou a gravação em push_tokens — adicione a regra do README (passo 5). Detalhe: "+m;
-      else if(/404|not found|firebase-messaging-sw/i.test(m))m="Não achei o arquivo firebase-messaging-sw.js ao lado do index.html — suba-o no GitHub (passo 4 do README). Detalhe: "+m;
-      return falha(m);
-    });
+    /* v566: usa o mesmo cadastro da aba Vencimentos (cvRegistrarPush), com nome do aparelho */
+    var u=(window._fbAuth&&window._fbAuth.currentUser)||{};
+    var loc=cvPushLocal();
+    return cvRegistrarPush(fcmVapid,(loc&&loc.nome)||cvPushAmbiente().plataforma,u.email||"").then(function(token){sFcmEst({status:"ok",msg:""});return token;})
+      .catch(function(e){if(!silencioso)sFcmEst({status:"erro",msg:String((e&&e.message)||e)});return null;});
   };
   const enviarTestePush=function(){
-    var u=(window._fbAuth&&window._fbAuth.currentUser)||{};
-    window._fbDB.collection("push_fila").add({titulo:"🔔 Teste do Courinvest Hub",corpo:"Se esta mensagem chegou, o push no celular está funcionando.",criadoEm:Date.now(),por:u.email||""})
-      .then(function(){sFcmEst({status:"ok",msg:"Teste enviado — deve chegar em alguns segundos."})})
-      .catch(function(e){sFcmEst({status:"erro",msg:"Não consegui pedir o teste: "+((e&&e.message)||e)})});
+    /* v566: pela função pushPedido (mesmo botão da aba Vencimentos) */
+    cvPedirPush("teste").then(function(r){
+      if(r.status==="enviado")sFcmEst({status:"ok",msg:"Teste enviado — deve chegar em alguns segundos."});
+      else sFcmEst({status:"ok",msg:r.status==="sem_rotina"?"Aparelho cadastrado. O envio começa quando a rotina do Firebase for publicada.":"Não consegui pedir o teste: "+(r.erro||"")});
+    });
   };
   React.useEffect(function(){
     if(pushPerm!=="granted"||!fcmVapid)return;
     var rec=null;try{rec=JSON.parse(localStorage.getItem("courinvest_fcm_v1")||"null")}catch(e){}
     if(rec&&rec.t&&(Date.now()-rec.t)<7*864e5){sFcmEst({status:"ok",msg:""});return}
-    registrarPushFCM(true);
+    /* v566: só renova sozinho um aparelho que já foi ativado antes (o primeiro cadastro é no botão, com nome) */
+    if(rec&&rec.token)registrarPushFCM(true);
   },[pushPerm,fcmVapid]);
+  /* v566: com o Hub aberto, o aviso chega aqui (o navegador não mostra sozinho em primeiro plano) */
+  React.useEffect(function(){
+    if(preview||pushPerm!=="granted"||!window.firebase||!firebase.messaging)return;
+    var un=null;
+    try{if(firebase.messaging.isSupported()&&cvPushLocal())un=firebase.messaging().onMessage(function(p){var n=(p&&p.notification)||{},dd=(p&&p.data)||{};_showPushNotif(n.title||dd.titulo||"Courinvest Hub",n.body||dd.corpo||"",(dd.tag||"courinvest-fg"));});}catch(e){console.warn("[push] onMessage",e)}
+    try{if(!preview)cvLerStatusPush().catch(function(){});}catch(e){}
+    return function(){try{un&&un()}catch(e){}};
+  },[pushPerm]);
+  /* v566: link do aviso abre direto a aba (?pg=vencimentos) */
+  React.useEffect(function(){
+    try{var m=(location.search||"").match(/[?&]pg=([a-zA-Z]+)/);if(m&&navItems.some(function(n){return n.id===m[1]}))sPg(m[1]);}catch(e){}
+  },[]);
 
   const pedirPermissaoPush=function(){
     if(typeof Notification==="undefined")return;
@@ -44717,7 +44937,7 @@ function App({authUser,preview}){
   /* Dispara push para alertas urgentes não lidos (roda 1x por dia ao abrir o app) */
   React.useEffect(function(){
     if(pushPerm!=="granted")return;
-    if(fcmEst.status==="ok")return; /* v547: com o push de verdade ativo, o servidor já avisa — evita aviso duplicado ao abrir o app */
+    if(fcmEst.status==="ok"&&cvPushServidorAtivo())return; /* v566: só deixa para o servidor quando a rotina das 8h rodou nas últimas 36 h; senão o Hub avisa ao abrir (reserva) */
     var urgentes=notsReais.filter(function(n){
       return !n.lido&&["rent_negativa","concentracao","vencimento_rf","reajuste_ipca"].indexOf(n.tipo)>=0;
     });
@@ -44862,7 +45082,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v565</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v566</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -45204,7 +45424,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '565';
+  var SW_VERSION = '566';
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [

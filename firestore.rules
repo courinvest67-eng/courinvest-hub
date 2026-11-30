@@ -1,7 +1,9 @@
 rules_version = '2';
 // Espelho das regras que já estão no ar, mais o bloco portalClientes.
-// Coleções sem regra aqui (ir_dossies, ir_relatorios_versoes, diagnosticos_convites,
-// push_tokens, push_fila) continuam negadas. Storage não entra neste arquivo.
+// Coleções sem regra aqui (ir_dossies, ir_relatorios_versoes, diagnosticos_convites)
+// continuam negadas. Storage não entra neste arquivo.
+// v566: push_tokens (só o consultor) e push_enviados/push_status (só leitura;
+// quem grava é a Cloud Function, que não passa por estas regras).
 service cloud.firestore {
   match /databases/{database}/documents {
     match /workspaces/{docId} {
@@ -58,6 +60,19 @@ service cloud.firestore {
 
     match /ir_avulsos/{id} {
       allow read, write: if request.auth != null && request.auth.token.email == "courinvest.67@gmail.com";
+    }
+
+    // v566 — avisos de vencimento no celular/tablet do consultor
+    match /push_tokens/{token} {
+      allow read, write: if request.auth != null && request.auth.token.email == "courinvest.67@gmail.com";
+    }
+    match /push_enviados/{id} {
+      allow read: if request.auth != null && request.auth.token.email == "courinvest.67@gmail.com";
+      allow write: if false;
+    }
+    match /push_status/{id} {
+      allow read: if request.auth != null && request.auth.token.email == "courinvest.67@gmail.com";
+      allow write: if false;
     }
   }
 }
