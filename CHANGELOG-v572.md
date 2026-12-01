@@ -21,8 +21,26 @@ Pedido do Igor: puxar do Gorila todo o histórico de renda passiva recebida e al
 
 **Versões:** `*-core.js?v=572`, `FamiliaCore.VERSAO = "572"` (sem outra mudança no familia-core).
 
-**Testes:** `proventos.test.js` (dados inventados): cabeçalho, 8 casas, ticker `O`/`BRK.B`, futuro, amortização de renda fixa x FII, formato tabular, médias Brasil/exterior.
+**Testes:** `proventos.test.js` (dados inventados): cabeçalho, 8 casas, ticker `O`/`BRK.B`, futuro, amortização de renda fixa x FII, formato tabular, médias Brasil/exterior, arquivo JSON, mescla idempotente com manuais, ids estáveis, relatório no mês de referência, pt-BR e sem termos internos.
+
+## Proventos automáticos junto da importação do Gorila
+
+Pedido do Igor: ao importar o Gorila, atualizar patrimônio **e** proventos/renda passiva, para o relatório já sair preenchido.
+
+- **Arquivo novo do robô:** para cada portfólio, junto do `relatorio_<Nome>_<datas>.xlsx` vem `proventos_<Nome>_<datas>.json` (formato `courinvest-proventos-v1`: histórico completo de eventos, com data com, pagamento, valor em R$, valor unitário e moeda, quantidade, custodiante).
+- **Importação em lote** (arquivos ou pasta): aceita os `.json`/`.txt` de proventos junto dos XLSX. Depois das posições, cada arquivo é aplicado ao cliente do portfólio (mesma busca por nome do XLSX). Mensagem final mostra por cliente quantos proventos entraram, manuais mantidos e repetidos removidos.
+- **"📥 Gorila" da ficha:** seleção múltipla (XLSX + `.json`/`.txt` de proventos). Sem o XLSX, atualiza só os proventos.
+- **Idempotente** (`cvMesclarProventosGorila`, ação `PROV_GORILA` aplicada sobre o estado mais novo): cada provento do arquivo vira um lançamento com `origem:"gorila"` e id estável (`prv_g_…`). Reimportar substitui **todos** os de origem Gorila pelo histórico novo (reimportar o mesmo arquivo não muda nada). Lançamentos manuais ficam, exceto o que for o mesmo provento do arquivo (mesmo ativo, pagamento até 3 dias de diferença, valor até 3% ou R$ 0,05), para não somar duas vezes. `c._proventosGorila` guarda data, quantidade e arquivo da última atualização (uso interno).
+- Ficam de fora: pagamento futuro (entra quando for pago) e amortização/vencimento de renda fixa; amortização de FII entra como Rest. Capital.
+
+## Relatório: Proventos & Renda Passiva
+
+- Janela dos 12 meses e gráfico terminam no **mês do relatório** (antes: data em que o relatório era gerado; gerado em 1º/12 o relatório de novembro mostrava dezembro vazio e perdia dezembro do ano anterior).
+- Card novo **Recebido em <mês>/<ano>** (total e número de pagamentos no mês do relatório).
+- Valores em pt-BR com centavos: totais, médias Brasil (R$/mês) e exterior (US$/mês e R$/mês), câmbio médio com vírgula (antes `US$ 595.05`, `R$ 5.23`, médias arredondadas sem centavos).
+- Texto ao cliente: "pagamentos recebidos" no lugar de "lançamentos"; nenhum termo interno.
+- Ficha: US$ dos cards em pt-BR.
 
 ## Depois de publicar
 
-Recarregar o Hub uma vez. Para cada cliente: rodar o robô de proventos na box, abrir a ficha › 💎 Proventos › 📋 Importar em massa › 📂 Carregar arquivo › conferir a prévia › Importar.
+Recarregar o Hub uma vez. Daqui em diante, importar o XLSX **junto** do `proventos_….json` (lote ou "📥 Gorila" da ficha). O robô já baixa os dois.

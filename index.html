@@ -2063,6 +2063,93 @@ const kpisProventos=function(c){
   };
 };
 
+/* ===== v572 PROVENTOS GORILA AUTO START =====
+   Arquivo de proventos que o robô baixa junto do XLSX de posições (proventos_<Portfólio>_<datas>.json, formato
+   "courinvest-proventos-v1") ou o .txt no formato da tela. Vira lançamentos em c.proventos com origem "gorila".
+   Reimportar SUBSTITUI os de origem "gorila" pelo histórico novo; lançamentos manuais ficam, exceto os que são o
+   mesmo provento que já veio no arquivo (mesmo ativo, pagamento até 3 dias de diferença, valor até 3% / R$ 0,05). */
+const CV_PROV_TIPO_GORILA={CASH_DIVIDEND:"dividendo",CASH_INCOME:"rendimento",CASH_JSCP:"jscp",CASH_RETURN_OF_CAPITAL:"restituicao",CASH_INTEREST:"rendimento",CASH_PREMIUM:"rendimento"};
+const cvProventosDoArquivoGorila=function(texto,hojeISO){
+  var t=String(texto||"").replace(/^\uFEFF/,"").trim();
+  var out={eventos:[],ignorados:[],portfolio:"",cliente:"",formato:""};
+  if(!t)return out;
+  if(t.charAt(0)==="{"){
+    var j;try{j=JSON.parse(t)}catch(e){out.erro="arquivo de proventos inválido";return out}
+    if(!j||j.formato!=="courinvest-proventos-v1"||!Array.isArray(j.eventos)){out.erro="arquivo de proventos não reconhecido";return out}
+    out.formato="json";out.portfolio=String(j.portfolio||"");out.cliente=String(j.cliente||"");out.ate=j.ate||"";
+    j.eventos.forEach(function(r){
+      var et=String(r.eventType||""),tk=String(r.symbol||"").toUpperCase().trim(),pg=String(r.paymentDate||"").slice(0,10);
+      var v=+r.receivedValue,motivo=null;
+      var ehFII=String(r.type||"").toUpperCase()==="FII"||/^[A-Z]{4}11[A-Z]?$/.test(tk);
+      var tipo=CV_PROV_TIPO_GORILA[et];
+      if(!tipo&&/AMORTIZATION/.test(et))tipo=ehFII?"restituicao":null;
+      if(!tk)motivo="sem ativo";
+      else if(!/^\d{4}-\d{2}-\d{2}$/.test(pg))motivo="sem data de pagamento";
+      else if(hojeISO&&pg>hojeISO)motivo="pagamento futuro";
+      else if(/AMORTIZATION/.test(et)&&!ehFII)motivo="amortização de renda fixa";
+      else if(!tipo)motivo="tipo "+et;
+      else if(!(v>0))motivo="valor zerado";
+      if(motivo){out.ignorados.push({ativo:tk,dataPagamento:pg,valor:v||0,motivo:motivo});return}
+      var it={ticker:tk,tipo:tipo,dataPagamento:pg,valor:Math.round(v*100)/100,moeda:"BRL"};
+      var fx=String(r.fixingDate||"").slice(0,10);if(/^\d{4}-\d{2}-\d{2}$/.test(fx))it.dataEvento=fx;
+      var cur=String(r.paymentCurrency||"BRL").toUpperCase(),u=+r.unitValue,q=+r.quantity;
+      if(cur!=="BRL"&&u>0&&q>0){it.valorOriginal=u;it.quantidade=q;it.cambio=Math.round((it.valor/(u*q))*10000)/10000}
+      if(r.broker)it.custodiante=String(r.broker).trim();
+      out.eventos.push(it);
+    });
+    return out;
+  }
+  out.formato="txt";
+  cvParseProventosGorila(t,hojeISO).forEach(function(p){
+    if(p.erro){out.ignorados.push({linha:p.linhaIdx,motivo:p.erro});return}
+    out.eventos.push(p);
+  });
+  return out;
+};
+/* id estável: o mesmo provento gera sempre o mesmo id (reimportar não duplica nem muda id) */
+const cvIdProventoGorila=function(p){
+  var s=[p.ticker||p.ativo,p.dataPagamento,p.tipo,Math.round((+p.valor||0)*100),p.custodiante||""].join("|");
+  var h=5381;for(var i=0;i<s.length;i++){h=((h<<5)+h+s.charCodeAt(i))>>>0}
+  return "prv_g_"+(p.dataPagamento||"").replace(/-/g,"")+"_"+String(p.ticker||p.ativo||"").replace(/[^A-Z0-9]/gi,"")+"_"+h.toString(36);
+};
+const cvItemProventoGorila=function(p){
+  var it={id:cvIdProventoGorila(p),ativo:p.ticker||p.ativo,tipo:p.tipo,dataPagamento:p.dataPagamento,valor:Math.round((+p.valor||0)*100)/100,moeda:"BRL",observacao:"",origem:"gorila"};
+  if(p.dataEvento)it.dataEvento=p.dataEvento;
+  if(p.valorOriginal)it.valorOriginal=Math.round(p.valorOriginal*10000)/10000;
+  if(p.quantidade)it.quantidade=Math.round(p.quantidade*100000000)/100000000;
+  if(p.cambio)it.cambio=p.cambio;
+  if(p.custodiante)it.custodiante=p.custodiante;
+  return it;
+};
+const cvMesclarProventosGorila=function(atuais,eventos){
+  var novos=[],ids={};
+  (eventos||[]).forEach(function(p){var it=cvItemProventoGorila(p);var k=it.id;var n=2;while(ids[k]){k=it.id+"_"+(n++)}it.id=k;ids[k]=true;novos.push(it)});
+  var lista=Array.isArray(atuais)?atuais:[];
+  var antigosGorila=lista.filter(function(p){return p&&p.origem==="gorila"}).length;
+  var manuais=lista.filter(function(p){return p&&p.origem!=="gorila"});
+  var dia=function(iso){var m=String(iso||"").match(/^(\d{4})-(\d{2})-(\d{2})/);return m?Date.UTC(+m[1],+m[2]-1,+m[3])/86400000:NaN};
+  var usados={},mantidos=[],duplicados=[];
+  var porAtivo={};novos.forEach(function(n,i){var k=String(n.ativo).toUpperCase();(porAtivo[k]=porAtivo[k]||[]).push(i)});
+  manuais.forEach(function(m){
+    var vm=proventoEmBRL(m),dm=dia(m.dataPagamento),achou=-1;
+    (porAtivo[String(m.ativo||"").toUpperCase()]||[]).some(function(i){
+      if(usados[i])return false;
+      var n=novos[i];
+      if(!(Math.abs(dia(n.dataPagamento)-dm)<=3))return false;
+      if(Math.abs(n.valor-vm)>Math.max(0.05,0.03*n.valor))return false;
+      achou=i;return true;
+    });
+    if(achou>=0){usados[achou]=true;duplicados.push(m)}else mantidos.push(m);
+  });
+  return {lista:mantidos.concat(novos),gorila:novos.length,antigosGorila:antigosGorila,manuaisMantidos:mantidos.length,manuaisDuplicados:duplicados.length};
+};
+const cvHojeISO=function(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const cvEhArquivoProventos=function(f){var n=String((f&&f.name)||f||"");return /^proventos_/i.test(n.split(/[\\/]/).pop())||/\.json$/i.test(n)};
+/* nome do portfólio a partir do nome do arquivo: proventos_Arthur-Werneck_01-11-2026_30-11-2026.json → "Arthur Werneck" */
+const cvNomeDoArquivoProventos=function(n){var m=String(n||"").split(/[\\/]/).pop().match(/^proventos_(.+?)(?:_\d{2}-\d{2}-\d{4}.*)?\.(json|txt)$/i);return m?m[1].replace(/-/g," ").trim():""};
+const cvLerArquivoTexto=function(f){return new Promise(function(ok){var r=new FileReader();r.onload=function(){ok(String(r.result||""))};r.onerror=function(){ok("")};r.readAsText(f,"utf-8")})};
+/* ===== v572 PROVENTOS GORILA AUTO END ===== */
+
 /* === FEE BASE: patrimônio que entra no cálculo da taxa de gestão ===
    Aplica todas as exclusões configuradas em c.particularidades.fee.
    Retorna {patTotal, exclReserva, exclHolding, exclPrev, valorFixo, base, fee, taxa}. */
@@ -3736,6 +3823,15 @@ function rd(st,ac){
      por exemplo, se o desktop salvasse por qualquer outro motivo logo em seguida). */
   if(ac.t==="AC") return {...st,cl:[...st.cl,{...ac.p,id:ac.p.id||("c"+Date.now()),_updatedAt:Date.now()}]};
   if(ac.t==="UC") return {...st,cl:st.cl.map(c=>c.id===ac.p.id?{...c,...ac.p,_updatedAt:Date.now()}:c)};
+  /* v572: histórico de proventos do Gorila — mescla no estado mais novo (o import em lote roda com a lista antiga em mãos) */
+  if(ac.t==="PROV_GORILA"){
+    var _pgAlvo=ac.p.id?st.cl.find(function(c){return c.id===ac.p.id;}):gcAcharClienteExistente(st.cl,ac.p.nome||"");
+    if(!_pgAlvo){if(ac.p.onResult)ac.p.onResult(null);return st;}
+    var _pgM=cvMesclarProventosGorila(_pgAlvo.proventos,ac.p.eventos||[]);
+    if(ac.p.onResult)ac.p.onResult(Object.assign({nome:_pgAlvo.nome,id:_pgAlvo.id},_pgM,{lista:undefined}));
+    var _pgMeta={ts:Date.now(),eventos:_pgM.gorila,ate:ac.p.ate||"",arquivo:ac.p.arquivo||""};
+    return {...st,cl:st.cl.map(function(c){return c.id===_pgAlvo.id?Object.assign({},c,{proventos:_pgM.lista,_proventosGorila:_pgMeta,_updatedAt:Date.now()}):c;})};
+  }
   if(ac.t==="RC"){var _rcId=ac.p.id,_rcNm=ac.p.nome.toLowerCase();
     /* v501: rede de segurança — reimportar (RC) nunca pode apagar lançamentos manuais (proventos, NFs, contratos).
        Une os do cliente antigo (mesmo id ou mesmo nome) com os do novo, por id. Restaurar backup passa noMerge. */
@@ -8660,9 +8756,38 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
     return gorilaRentPdf;
   };
 
+  /* v572: arquivos de proventos (proventos_*.json/.txt) que vêm junto dos XLSX — aplicados DEPOIS das posições,
+     cada um no cliente do portfólio (mesma busca por nome do XLSX). */
+  var importarProventosLote=function(provFiles,fim){
+    if(!provFiles||!provFiles.length){fim&&fim([]);return}
+    var hoje=cvHojeISO(),res=[];
+    Promise.all(provFiles.map(function(f){return cvLerArquivoTexto(f).then(function(t){return {f:f,r:cvProventosDoArquivoGorila(t,hoje)}})})).then(function(lidos){
+      var porNome={};
+      lidos.forEach(function(x){
+        var nome=x.r.portfolio||x.r.cliente||cvNomeDoArquivoProventos(x.f.name);
+        if(x.r.erro||!nome){res.push({arquivo:x.f.name,erro:x.r.erro||"cliente não identificado"});return}
+        var k=gcNormNome(nome);(porNome[k]=porNome[k]||{nome:nome,eventos:[],ate:"",arquivos:[]});
+        porNome[k].eventos=porNome[k].eventos.concat(x.r.eventos);porNome[k].ate=x.r.ate||porNome[k].ate;porNome[k].arquivos.push(x.f.name);
+      });
+      Object.keys(porNome).forEach(function(k){
+        var g=porNome[k];
+        dp({t:"PROV_GORILA",p:{nome:g.nome,eventos:g.eventos,ate:g.ate,arquivo:g.arquivos.join(", "),onResult:function(r){
+          if(!res.some(function(z){return z.nome===g.nome}))res.push(r?Object.assign({nome:g.nome},r):{nome:g.nome,erro:"cliente não encontrado"});
+        }}});
+      });
+      setTimeout(function(){fim&&fim(res)},300);
+    });
+  };
   var importGorilaBulk=function(files){
     if(!files||files.length===0)return;
-    var arr=Array.from(files).filter(function(f){return /\.(xlsx|xls|pdf|csv)$/i.test(f.name)});
+    var provFiles=Array.from(files).filter(cvEhArquivoProventos);
+    var arr=Array.from(files).filter(function(f){return !cvEhArquivoProventos(f)&&/\.(xlsx|xls|pdf|csv)$/i.test(f.name)});
+    var msgProv=function(res){
+      var ok=res.filter(function(r){return !r.erro}),er=res.filter(function(r){return r.erro});
+      return (ok.length?" · 💎 proventos atualizados: "+ok.map(function(r){return r.nome+" ("+r.gorila+(r.manuaisMantidos?", "+r.manuaisMantidos+" manuais mantidos":"")+(r.manuaisDuplicados?", "+r.manuaisDuplicados+" manuais repetidos removidos":"")+")"}).join("; "):"")
+        +(er.length?" · ⚠ proventos sem cliente: "+er.map(function(r){return r.nome||r.arquivo}).join(", "):"");
+    };
+    if(arr.length===0&&provFiles.length){importarProventosLote(provFiles,function(res){sGMsg("✅"+msgProv(res))});return}
     if(arr.length===0){sGMsg("⚠ Nenhum arquivo XLSX/PDF/CSV encontrado.");return}
     var total=arr.length;
     var results={ok:[],fail:[],skipped:[]};
@@ -8696,6 +8821,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
         }
         sBulkProgress({current:total,total:total,nome:"",results:results,done:true,preview:preview,elapsedSec:elapsed});
         sGMsg("✅ "+results.ok.length+"/"+total+" clientes importados em "+elapsed+"s · Dados atualizados no portal");
+        if(provFiles.length)setTimeout(function(){importarProventosLote(provFiles,function(res){sGMsg("✅ "+results.ok.length+"/"+total+" clientes importados em "+elapsed+"s"+msgProv(res))})},600);
         return;
       }
       // Iniciar até PARALELO arquivos ao mesmo tempo
@@ -10293,7 +10419,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
         <input ref={bulkFolderRef} type="file" webkitdirectory="true" directory="true" multiple onChange={function(e){
           if(e.target.files.length===0){e.target.value="";return}
           /* Filtra só arquivos relevantes (XLSX, PDF, CSV) — pasta pode ter outros tipos */
-          var relevant=Array.from(e.target.files).filter(function(f){return /\.(xlsx|xls|pdf|csv)$/i.test(f.name)});
+          var relevant=Array.from(e.target.files).filter(function(f){return /\.(xlsx|xls|pdf|csv)$/i.test(f.name)||(cvEhArquivoProventos(f)&&/\.(json|txt)$/i.test(f.name))});
           if(relevant.length===0){alert("Nenhum arquivo XLSX, PDF ou CSV encontrado na pasta selecionada.");e.target.value="";return}
           if(relevant.length<e.target.files.length){
             /* Avisa que filtrou */
@@ -13496,6 +13622,23 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     };
     if(isExcel){reader.readAsArrayBuffer(file)}else{reader.readAsText(file,"UTF-8")}
   };
+  /* v572: proventos do Gorila junto do XLSX no "📥 Gorila" da ficha (seleção múltipla). Substitui os de origem
+     Gorila deste cliente pelo histórico novo; lançamentos manuais ficam (menos os repetidos do arquivo). */
+  var importarProventosGorilaFicha=function(files,comPosicoes){
+    var hoje=cvHojeISO();
+    Promise.all(files.map(function(f){return cvLerArquivoTexto(f).then(function(t){return cvProventosDoArquivoGorila(t,hoje)})})).then(function(rs){
+      var erro=rs.filter(function(r){return r.erro})[0];
+      if(erro&&rs.length===1){sCorrMsg("⚠ "+erro.erro);return}
+      var evs=[],ate="";rs.forEach(function(r){if(!r.erro){evs=evs.concat(r.eventos);ate=r.ate||ate}});
+      setTimeout(function(){
+        dp({t:"PROV_GORILA",p:{id:c.id,eventos:evs,ate:ate,arquivo:files.map(function(f){return f.name}).join(", "),onResult:function(r){
+          if(!r)return;
+          var txt="💎 "+r.gorila+" proventos atualizados"+(r.manuaisMantidos?" ("+r.manuaisMantidos+" manuais mantidos)":"")+(r.manuaisDuplicados?" · "+r.manuaisDuplicados+" manuais repetidos removidos":"");
+          setTimeout(function(){sCorrMsg(function(m){return (m&&m.indexOf("✅")>=0?m+" • ":"✅ ")+txt});setTimeout(function(){sCorrMsg("")},8000)},0);
+        }}});
+      },comPosicoes?1500:0);
+    });
+  };
   const smInp={padding:"6px 8px",background:T.w3,border:"1px solid "+T.bdrL,borderRadius:6,color:T.t1,fontSize:12,fontWeight:600,fontFamily:"'JetBrains Mono',monospace",outline:"none",width:"100%",boxSizing:"border-box"};
 
   const presets=[
@@ -15801,8 +15944,14 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       /* === HISTÓRICO REAL DE PROVENTOS — usa c.proventos cadastrados pelo Igor ===
          Substitui a estimativa por yield (que estava errada).
          Janela: rolling 12 meses (último ano completo até hoje). */
-      var hojeProvHist=new Date();
-      var doisAnosAtrasProvHist=new Date(hojeProvHist.getFullYear()-1,hojeProvHist.getMonth(),hojeProvHist.getDate());
+      /* v572: janela = os 12 meses que terminam no mês do relatório (dataRef), não na data em que ele é gerado */
+      var _provRef=(typeof dataRef!=="undefined"&&dataRef)?dataRef:new Date();
+      var _provMesKey=function(dt){return dt.getFullYear()+"-"+String(dt.getMonth()+1).padStart(2,"0")};
+      var provMesFim=_provMesKey(_provRef);
+      var provMesIni=_provMesKey(new Date(_provRef.getFullYear(),_provRef.getMonth()-11,1));
+      var MESES_PROV_EXT=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+      var provMesLbl=MESES_PROV_EXT[_provRef.getMonth()]+"/"+_provRef.getFullYear();
+      var fmtBR2=function(v){return (+v||0).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})};
 
       /* Helpers replicados do escopo do Hub (acessível só dentro do componente CD) */
       var proventoEmBRLRel=function(p){
@@ -15853,10 +16002,11 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
 
       
       var provs12mRel=c.proventos.filter(function(p){
-        if(!p.dataPagamento)return false;
-        var d=new Date(p.dataPagamento);
-        return !isNaN(d.getTime())&&d>=doisAnosAtrasProvHist&&d<=hojeProvHist;
+        if(!p.dataPagamento||!/^\d{4}-\d{2}/.test(p.dataPagamento))return false;
+        var mk=p.dataPagamento.slice(0,7);
+        return mk>=provMesIni&&mk<=provMesFim;
       });
+      var provsMesRel=provs12mRel.filter(function(p){return p.dataPagamento.slice(0,7)===provMesFim});
 
       
       var totalBRRel=0,totalEXTRel=0,totalUSDRel=0;
@@ -15904,7 +16054,13 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         body+='<div style="background:linear-gradient(145deg,#f0fdf9,#e6faf5);border:1px solid rgba(45,212,160,0.35);border-radius:12px;padding:14px">'
           +'<div style="font-size:9px;color:#2DD4A0;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px">💰 Recebido 12M</div>'
           +'<div style="font-size:18px;font-weight:800;color:#2DD4A0;font-family:\'JetBrains Mono\',monospace">'+fmF(totalAnualGeral)+'</div>'
-          +'<div style="font-size:9px;color:#8B94A7;margin-top:4px">'+provs12mRel.length+' lançamentos reais</div>'
+          +'<div style="font-size:9px;color:#8B94A7;margin-top:4px">'+provs12mRel.length+' pagamentos recebidos</div>'
+          +'</div>';
+        var totalMesRel=provsMesRel.reduce(function(sm,p){return sm+proventoEmBRLRel(p)},0);
+        body+='<div style="background:linear-gradient(145deg,#f0fdf4,#dcfce7);border:1px solid rgba(34,197,94,0.35);border-radius:12px;padding:14px">'
+          +'<div style="font-size:9px;color:#16A34A;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px">💎 Recebido em '+provMesLbl+'</div>'
+          +'<div style="font-size:18px;font-weight:800;color:#16A34A;font-family:\'JetBrains Mono\',monospace">'+fmF(totalMesRel)+'</div>'
+          +'<div style="font-size:9px;color:#8B94A7;margin-top:4px">'+provsMesRel.length+' '+(provsMesRel.length===1?"pagamento":"pagamentos")+' no mês</div>'
           +'</div>';
         body+='<div style="background:linear-gradient(145deg,#fffbeb,#fef3c7);border:1px solid rgba(212,163,40,0.35);border-radius:12px;padding:14px">'
           +'<div style="font-size:9px;color:#D4A328;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px">📅 Média Mensal</div>'
@@ -15937,9 +16093,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
           +'<span style="font-size:9px;color:#8B94A7;margin-left:auto">recebido em '+(mesesBR>0?(mesesBR+" "+(mesesBR===1?"mês":"meses")):"12 meses")+'</span>'
           +'</div>';
         if(totalBRRel>0){
-          body+='<div style="font-size:22px;font-weight:800;color:#2DD4A0;font-family:\'JetBrains Mono\',monospace;line-height:1.1">R$ '+totalBRRel.toLocaleString("pt-BR",{maximumFractionDigits:0})+'</div>';
+          body+='<div style="font-size:22px;font-weight:800;color:#2DD4A0;font-family:\'JetBrains Mono\',monospace;line-height:1.1">R$ '+fmtBR2(totalBRRel)+'</div>';
           var mediaBRMes=mesesBR>0?(totalBRRel/mesesBR):0;
-          body+='<div style="font-size:10px;color:#6B7489;margin-bottom:14px">média de R$ '+mediaBRMes.toLocaleString("pt-BR",{maximumFractionDigits:0})+'/mês</div>';
+          body+='<div style="font-size:10px;color:#6B7489;margin-bottom:14px">média de R$ '+fmtBR2(mediaBRMes)+'/mês</div>';
           var subBR=Object.values(byClasseBR).sort(function(a,b){return b.total-a.total});
           subBR.forEach(function(d){
             var pctTop=totalBRRel>0?d.total/totalBRRel*100:0;
@@ -15947,7 +16103,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
             body+='<div style="padding:10px 0;border-top:1px solid rgba(0,0,0,0.06)">'
               +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">'
                 +'<div style="display:flex;align-items:center;gap:8px"><div style="width:8px;height:8px;border-radius:2px;background:'+d.info.c+'"></div><span style="font-size:12px;font-weight:700;color:#0A1628">'+d.info.ic+' '+d.info.l+'</span><span style="font-size:9px;color:#6B7489">'+nAtivos+' '+(nAtivos===1?"ativo":"ativos")+'</span></div>'
-                +'<div style="font-family:\'JetBrains Mono\',monospace;font-size:12px;font-weight:800;color:'+d.info.c+'">R$ '+d.total.toLocaleString("pt-BR",{maximumFractionDigits:0})+'</div>'
+                +'<div style="font-family:\'JetBrains Mono\',monospace;font-size:12px;font-weight:800;color:'+d.info.c+'">R$ '+fmtBR2(d.total)+'</div>'
               +'</div>'
               +'<div style="height:4px;background:rgba(0,0,0,0.06);border-radius:2px;overflow:hidden"><div style="height:100%;width:'+pctTop.toFixed(1)+'%;background:'+d.info.c+';opacity:.8"></div></div>'
               +'<div style="font-size:9px;color:#6B7489;margin-top:3px">'+pctTop.toFixed(1)+'% dos proventos BR</div>'
@@ -15966,11 +16122,11 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
           +'<span style="font-size:9px;color:#8B94A7;margin-left:auto">recebido em '+(mesesEXT>0?(mesesEXT+" "+(mesesEXT===1?"mês":"meses")):"12 meses")+'</span>'
           +'</div>';
         if(totalEXTRel>0){
-          var totalUSDRelStr=totalUSDRel.toLocaleString("en-US",{maximumFractionDigits:2});
+          var totalUSDRelStr=fmtBR2(totalUSDRel);
           body+='<div style="font-size:22px;font-weight:800;color:#A78BFA;font-family:\'JetBrains Mono\',monospace;line-height:1.1">US$ '+totalUSDRelStr+'</div>';
-          body+='<div style="font-size:10px;color:#6B7489;margin-bottom:4px">≈ R$ '+totalEXTRel.toLocaleString("pt-BR",{maximumFractionDigits:0})+' (câmbio médio R$ '+usdRateRel.toFixed(2)+')</div>';
+          body+='<div style="font-size:10px;color:#6B7489;margin-bottom:4px">≈ R$ '+fmtBR2(totalEXTRel)+' (câmbio médio R$ '+fmtBR2(usdRateRel)+') · média de R$ '+fmtBR2(mesesEXT>0?totalEXTRel/mesesEXT:0)+'/mês</div>';
           var mediaEXTMes=mesesEXT>0?(totalUSDRel/mesesEXT):0;
-          body+='<div style="font-size:9px;color:#6B7489;margin-bottom:14px">média de US$ '+mediaEXTMes.toLocaleString("en-US",{maximumFractionDigits:2})+'/mês</div>';
+          body+='<div style="font-size:9px;color:#6B7489;margin-bottom:14px">média de US$ '+fmtBR2(mediaEXTMes)+'/mês</div>';
           var subEXT=Object.values(byClasseEXT).sort(function(a,b){return b.total-a.total});
           subEXT.forEach(function(d){
             var pctTop=totalEXTRel>0?d.total/totalEXTRel*100:0;
@@ -15978,7 +16134,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
             body+='<div style="padding:10px 0;border-top:1px solid rgba(0,0,0,0.06)">'
               +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">'
                 +'<div style="display:flex;align-items:center;gap:8px"><div style="width:8px;height:8px;border-radius:2px;background:'+d.info.c+'"></div><span style="font-size:12px;font-weight:700;color:#0A1628">'+d.info.ic+' '+d.info.l+'</span><span style="font-size:9px;color:#6B7489">'+nAtivos+' '+(nAtivos===1?"ativo":"ativos")+'</span></div>'
-                +'<div style="font-family:\'JetBrains Mono\',monospace;font-size:12px;font-weight:800;color:'+d.info.c+'">R$ '+d.total.toLocaleString("pt-BR",{maximumFractionDigits:0})+'</div>'
+                +'<div style="font-family:\'JetBrains Mono\',monospace;font-size:12px;font-weight:800;color:'+d.info.c+'">R$ '+fmtBR2(d.total)+'</div>'
               +'</div>'
               +'<div style="height:4px;background:rgba(0,0,0,0.06);border-radius:2px;overflow:hidden"><div style="height:100%;width:'+pctTop.toFixed(1)+'%;background:'+d.info.c+';opacity:.8"></div></div>'
               +'<div style="font-size:9px;color:#6B7489;margin-top:3px">'+pctTop.toFixed(1)+'% dos proventos exterior</div>'
@@ -15992,7 +16148,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         body+='</div>'; 
 
         
-        body+='<div class="nota-inline" style="margin-top:12px"><strong>📊 Dados reais:</strong> valores baseados em '+provs12mRel.length+' lançamento'+(provs12mRel.length>1?"s":"")+' de proventos efetivamente recebidos nos últimos 12 meses. <strong>DY</strong> = Recebido / Patrimônio atual. <strong>DoC (Dividend on Cost)</strong> = Recebido / Custo de aquisição — útil pra ver o yield real sobre o que foi investido.</div>';
+        body+='<div class="nota-inline" style="margin-top:12px"><strong>📊 Dados reais:</strong> valores baseados em '+provs12mRel.length+' pagamento'+(provs12mRel.length>1?"s":"")+' de proventos efetivamente recebidos nos últimos 12 meses. <strong>DY</strong> = Recebido / Patrimônio atual. <strong>DoC (Dividend on Cost)</strong> = Recebido / Custo de aquisição — útil pra ver o yield real sobre o que foi investido.</div>';
       }else{
         body+='<div class="empty">Nenhum provento recebido nos últimos 12 meses.</div>';
       }
@@ -16002,7 +16158,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
          Substitui o gráfico antigo de barras uniformes. */
       if(secAtiva("proventos") && c.proventos && c.proventos.length>0){
         var MN_CURTO_PROV=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
-        var hojeProv=new Date();
+        var hojeProv=(typeof dataRef!=="undefined"&&dataRef)?dataRef:new Date(); /* v572: gráfico termina no mês do relatório */
 
         
         var dtGraphFim=new Date(hojeProv.getFullYear(),hojeProv.getMonth(),1);
@@ -21671,7 +21827,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                 <h4 style={{margin:0,fontSize:13,fontWeight:700,color:T.gold}}>Ativos ({ativos.length})</h4>
                 <div style={{display:"flex",gap:4,alignItems:"center"}}>
                   {corrMsg && <span style={{fontSize:9,fontWeight:600,color:corrMsg.indexOf("✅")>=0?T.green:T.orange}}>{corrMsg}</span>}
-                  <input ref={corrFileRef} type="file" accept=".csv,.txt,.tsv,.xlsx,.xls,.pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf,text/csv,text/plain,*/*" onChange={function(e){if(e.target.files[0])importCorretora(e.target.files[0]);e.target.value=""}} style={{display:"none"}}/>
+                  <input ref={corrFileRef} type="file" multiple accept=".csv,.txt,.tsv,.xlsx,.xls,.pdf,.json,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf,text/csv,text/plain,application/json,*/*" onChange={function(e){var _fs=Array.from(e.target.files||[]);var _pv=_fs.filter(cvEhArquivoProventos);var _ps=_fs.filter(function(f){return !cvEhArquivoProventos(f)});if(_ps[0])importCorretora(_ps[0]);if(_pv.length)importarProventosGorilaFicha(_pv,_ps.length>0);e.target.value=""}} style={{display:"none"}}/>
                   <Bt v="secondary" onClick={function(){corrFileRef.current&&corrFileRef.current.click()}} style={{fontSize:9,padding:"4px 8px"}}>📥 Gorila</Bt>
                   <input ref={perf12mRef} type="file" accept=".xlsx,.xls" onChange={function(e){if(e.target.files[0])importPerf12m(e.target.files[0]);e.target.value=""}} style={{display:"none"}}/>
                   <Bt v="secondary" onClick={function(){perf12mRef.current&&perf12mRef.current.click()}} title="Importa SOMENTE performance/benchmarks (12m, 24m, Início). Não altera ativos nem patrimônio do mês." style={{fontSize:9,padding:"4px 8px",color:T.cyan,border:"1px solid rgba(56,189,248,0.3)"}}>📊 12M</Bt>
@@ -22429,11 +22585,11 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                   <Cd style={{padding:"10px 14px"}} hov={false}>
                     <div style={{fontSize:8,color:T.t3,fontWeight:600,letterSpacing:1}}>MÉDIA MENSAL · EXTERIOR</div>
                     <div style={{fontSize:18,fontWeight:800,color:T.purple,marginTop:2,fontFamily:"'JetBrains Mono'"}}>{fmF(kpis.mediaEXT||0)}</div>
-                    <div style={{fontSize:9,color:T.t3,marginTop:2}}>{(kpis.mediaEXTUSD>0?"US$ "+kpis.mediaEXTUSD.toFixed(2)+"/mês · ":"")+(kpis.mesesEXT||0)+" "+((kpis.mesesEXT||0)===1?"mês":"meses")}</div>
+                    <div style={{fontSize:9,color:T.t3,marginTop:2}}>{(kpis.mediaEXTUSD>0?"US$ "+kpis.mediaEXTUSD.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})+"/mês · ":"")+(kpis.mesesEXT||0)+" "+((kpis.mesesEXT||0)===1?"mês":"meses")}</div>
                   </Cd>
                   <Cd style={{padding:"10px 14px"}} hov={false}>
                     <div style={{fontSize:8,color:T.t3,fontWeight:600,letterSpacing:1}}>EM USD (12M)</div>
-                    <div style={{fontSize:18,fontWeight:800,color:T.purple,marginTop:2,fontFamily:"'JetBrains Mono'"}}>{kpis.totalUSD12m>0?"US$ "+kpis.totalUSD12m.toFixed(2):"—"}</div>
+                    <div style={{fontSize:18,fontWeight:800,color:T.purple,marginTop:2,fontFamily:"'JetBrains Mono'"}}>{kpis.totalUSD12m>0?"US$ "+kpis.totalUSD12m.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}):"—"}</div>
                     <div style={{fontSize:9,color:T.t3,marginTop:2}}>exterior</div>
                   </Cd>
                   <Cd style={{padding:"10px 14px"}} hov={false}>
