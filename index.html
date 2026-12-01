@@ -287,6 +287,7 @@ document.addEventListener("DOMContentLoaded", function() {
 <script src="portal-core.js"></script>
 <script src="cotacoes-core.js"></script>
 <script src="vencimentos-core.js"></script>
+<script src="familia-core.js"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -5163,7 +5164,7 @@ function Dash({data:d,onSel:os,goTo}){
               {l:"Rendimento Médio",v:ar!==null?((parseFloat(ar)>=0?"+":"")+ar+"% a.m."):"—",c:ar!==null&&parseFloat(ar)>=0?T.green:(ar!==null?T.red:T.t3),tip:ar===null?"Importe o relatório Gorila em pelo menos 1 cliente":(rentUltMes.length+"/"+cl.length+" clientes c/ dado mensal")},
               {l:"Retenção (12m)",v:retencao!==null?retencao.toFixed(0)+"%":"—",c:retencao===null?T.t3:(retencao>=90?T.green:retencao>=75?T.orange:T.red),tip:retencao===null?"Sem clientes encerrados registrados":(clAtivos.length+" ativos / "+clEncerrados12m.length+" encerrados 12m")},
               {l:"Captação Líquida (12m)",v:temDadosCaptacao?fmAuto(captacaoLiquida):"—",c:temDadosCaptacao?(captacaoLiquida>=0?T.green:T.red):T.t3,tip:temDadosCaptacao?("+"+fmAuto(captadoBruto)+" / -"+fmAuto(perdidoBruto)):"Defina data de captação"},
-              {l:"Clientes c/ Patrimônio",v:String(cl.filter(function(c){return (c.patGorila||c.pat||0)>0}).length)+"/"+cl.length,c:T.gold,tip:"Clique para ver detalhes",onClick:function(){sShowCarteiras(true)}},
+              {l:"Clientes c/ Patrimônio",v:(window.FamiliaCore?String(window.FamiliaCore.contarClientes(cl.filter(function(c){return (c.patGorila||c.pat||0)>0})))+"/"+window.FamiliaCore.contarClientes(cl):String(cl.filter(function(c){return (c.patGorila||c.pat||0)>0}).length)+"/"+cl.length),c:T.gold,tip:"Clique para ver detalhes · família conta como 1 cliente",onClick:function(){sShowCarteiras(true)}},
             ].map((k,i)=>(
               <Cd key={i} style={{padding:isMob?"10px 12px":"12px 14px",cursor:k.onClick?"pointer":"default"}} hov={!!k.onClick} title={k.tip||""} onClick={k.onClick||null}>
                 <div style={{fontSize:isMob?7:8,color:T.t3,fontWeight:600,letterSpacing:.8,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{k.l.toUpperCase()}</div>
@@ -9154,22 +9155,35 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
 
   /* === v539 — IMPORTADOR DO "RELATÓRIO MENSAL DE INVESTIMENTOS" (PDF da Courinvest, por titular/casal) === */
   var rmvPrim=function(n){return gcNormNome(n).split(" ")[0]||""};
+  /* v567: outros integrantes do Grupo Familiar do cliente escolhido (cada um recebe a própria carteira) */
+  var rmvOutrosMembros=function(c){return c&&c.grupoFamiliarId?(d.cl||[]).filter(function(x){return x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId&&x.status!=="encerrado"}):[]};
   var rmvMapaPadrao=function(rel,c){
     var m={},usadoT=false,usadoC=false;
     var pT=c?rmvPrim(c.nome):"",pC=c&&c.conjuge?rmvPrim(c.conjuge.nome):"";
     rel.titulares.forEach(function(t){var p=rmvPrim(t.nome);if(c&&p&&p===pT&&!usadoT){m[t.nome]="titular";usadoT=true}else if(c&&p&&p===pC&&pC&&!usadoC){m[t.nome]="conjuge";usadoC=true}});
+    var outros=rmvOutrosMembros(c);
+    if(outros.length&&window.FamiliaCore){var cm=window.FamiliaCore.casarTitulares(rel.titulares.filter(function(t){return !m[t.nome]}),outros);Object.keys(cm).forEach(function(k){m[k]="m:"+cm[k]})}
     rel.titulares.forEach(function(t){
       if(m[t.nome])return;
-      if(!usadoT){m[t.nome]="titular";usadoT=true}else if(!usadoC){m[t.nome]="conjuge";usadoC=true}else m[t.nome]="nao";
+      /* v567: em família sem cônjuge cadastrado, carteira que não casou com ninguém fica "Não importar" (escolha manual) */
+      if(!usadoT){m[t.nome]="titular";usadoT=true}else if(!usadoC&&!(outros.length&&!(c&&c.conjuge))){m[t.nome]="conjuge";usadoC=true}else m[t.nome]="nao";
     });
     return m;
   };
   var rmvAcharCliente=function(rel){
+    var FC=window.FamiliaCore,soft=function(n){return FC?FC.primeiroNome(n):rmvPrim(n)};
     var achados=(d.cl||[]).filter(function(c){
       if(c.status==="encerrado")return false;
-      var nomes=[c.nome].concat(c.conjuge?[c.conjuge.nome]:[]).concat((c.integrantes||[]).map(function(i){return i&&i.nome})).filter(Boolean).map(rmvPrim);
-      return rel.titulares.length>0&&rel.titulares.every(function(t){return nomes.indexOf(rmvPrim(t.nome))>=0})&&(c.tipoCli==="casal"||c.tipoCli==="familia"||!!c.conjuge||rel.titulares.length===1);
+      var pessoas=[c].concat(rmvOutrosMembros(c));
+      var nomes=[];pessoas.forEach(function(x){nomes=nomes.concat([x.nome]).concat(x.conjuge?[x.conjuge.nome]:[]).concat((x.integrantes||[]).map(function(i){return i&&i.nome}))});
+      nomes=nomes.filter(Boolean).map(soft);
+      return rel.titulares.length>0&&rel.titulares.every(function(t){return nomes.indexOf(soft(t.nome))>=0})&&(c.tipoCli==="casal"||c.tipoCli==="familia"||!!c.conjuge||!!c.grupoFamiliarId||rel.titulares.length===1);
     });
+    /* v567: vários integrantes da mesma família casam — fica com o do primeiro titular do relatório */
+    if(achados.length>1&&achados.every(function(c){return c.grupoFamiliarId&&c.grupoFamiliarId===achados[0].grupoFamiliarId})){
+      var p0=soft(rel.titulares[0].nome);
+      return achados.find(function(c){return soft(c.nome)===p0})||achados[0];
+    }
     return achados.length===1?achados[0]:null;
   };
   var abrirRelMensal=function(file,paginas){
@@ -9185,11 +9199,13 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
     var existing=novo?null:(d.cl||[]).find(function(c){return c.id===rmvPreview.clienteId});
     if(!novo&&!existing){sGMsg("⚠ Selecione o cliente antes de confirmar");return}
     var tit=rel.titulares.find(function(t){return mapa[t.nome]==="titular"}),con=rel.titulares.find(function(t){return mapa[t.nome]==="conjuge"});
-    if(!tit&&!con){sGMsg("⚠ Escolha pelo menos uma carteira para importar (titular ou cônjuge)");return}
+    var paraMembros=existing?rel.titulares.filter(function(t){return /^m:/.test(mapa[t.nome]||"")}).map(function(t){return{t:t,c:(d.cl||[]).find(function(x){return x.id===mapa[t.nome].slice(2)})}}).filter(function(x){return x.c}):[];
+    if(!tit&&!con&&!paraMembros.length){sGMsg("⚠ Escolha pelo menos uma carteira para importar (titular, cônjuge ou outro integrante da família)");return}
     var aT=tit?rmvMontarAtivos(tit):null,aC=con?rmvMontarAtivos(con):null;
     var temExt=function(arr){return(arr||[]).some(function(a){return["etf_int","etf_eu","reit","stock_us","bond_intl","fundo_mm_intl"].indexOf(a.tp)>=0})};
     var meta={arquivo:rmvPreview.fileName,importadoEm:Date.now(),periodoIni:rel.periodoIni,periodoFim:rel.periodoFim,parcial:rel.parcial,capa:rel.capa,patrimonioDeclarado:rel.patrimonio,
       titulares:rel.titulares.map(function(t){return{nome:t.nome,papel:mapa[t.nome],n:t.posicoes.length,total:t.soma,resultado:t.resultado,rent:t.rent,eventosTotal:t.eventosTotal}}),avisos:rel.avisos};
+    var msgMembros=[];
     var remap=function(objs,antigos,novos){
       if(!objs||!objs.length||!antigos||!antigos.length||!novos||!novos.length)return objs;
       var mp={};antigos.forEach(function(aOld){var nn=String(aOld.nm||"").trim().toLowerCase();if(!nn)return;var mt=novos.find(function(aNew){return String(aNew.nm||"").trim().toLowerCase()===nn});if(mt&&mt.tk!==aOld.tk)mp[aOld.tk]=mt.tk});
@@ -9197,7 +9213,18 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       return objs.map(function(o){if(!o.ativosVinculados||!o.ativosVinculados.length)return o;return Object.assign({},o,{ativosVinculados:o.ativosVinculados.map(function(t){return mp[t]||t})})});
     };
     var msgFim="";
-    if(existing){
+    /* v567: cada outro integrante da família recebe a própria carteira, com backup como no titular */
+    paraMembros.forEach(function(pm){
+      var mc=pm.c,t=pm.t,aM=rmvMontarAtivos(t);
+      var bk={timestamp:Date.now(),data:(function(){var cc=Object.assign({},mc);delete cc._backupAntesImport;return cc})(),stats:{proventos:(mc.proventos||[]).length,notasFiscais:(mc.notasFiscais||[]).length,interacoes:(mc.interacoes||[]).length,objetivos:(mc.objetivos||[]).length,ativos:(mc._ativosImport||[]).length}};
+      var upM={id:mc.id,_relMensal:Object.assign({},meta,{viaFamilia:existing.id}),_backupAntesImport:bk,objetivos:remap(mc.objetivos||[],mc._ativosImport,aM),_ativosImport:aM,_ativosTs:Date.now(),pat:t.soma,patGorila:t.soma,_gorilaRent:rmvMontarGorilaRent(rel,t),_patrimonioEFG:0,txGestao:txGestaoImport(mc,t.soma,null)};
+      if(temExt(aM))upM.investExterior=true;
+      dp({t:"UC",p:upM});
+      msgMembros.push(mc.nome);
+    });
+    if(existing&&!tit&&!con){
+      msgFim=msgMembros.join(", ")+" atualizado(s)";
+    }else if(existing){
       var backup={timestamp:Date.now(),data:(function(){var cc=Object.assign({},existing);delete cc._backupAntesImport;return cc})(),stats:{proventos:(existing.proventos||[]).length,notasFiscais:(existing.notasFiscais||[]).length,interacoes:(existing.interacoes||[]).length,objetivos:(existing.objetivos||[]).length,ativos:((existing._ativosImport||[]).length)+(((existing.conjuge||{})._ativosImport||[]).length)}};
       var up={id:existing.id,_relMensal:meta,_backupAntesImport:backup};
       var objs=existing.objetivos||[];
@@ -9216,7 +9243,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       var patTot=(tit?tit.soma:(existing.patGorila||existing.pat||0))+(con?con.soma:((existing.conjuge&&existing.conjuge.patGorila)||0));
       up.txGestao=txGestaoImport(existing,patTot,null);
       dp({t:"UC",p:up});
-      msgFim=existing.nome+" atualizado";
+      msgFim=[existing.nome].concat(msgMembros).join(", ")+(msgMembros.length?" atualizados":" atualizado");
     }else{
       var hoje=new Date().toISOString().split("T")[0];
       var nome=(rmvPreview.nomeNovo||"").trim()||(tit||con).nome;
@@ -9230,7 +9257,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       dp({t:"RC",p:newC});
       msgFim=nome+" criado";
     }
-    sGMsg("✅ "+msgFim+" via Relatório Mensal • "+((aT||[]).length+(aC||[]).length)+" ativos"+(rel.avisos.length?" • ⚠ "+rel.avisos.length+" aviso(s) de conferência":""));
+    sGMsg("✅ "+msgFim+" via Relatório Mensal • "+((aT||[]).length+(aC||[]).length+paraMembros.reduce(function(s,pm){return s+pm.t.posicoes.length},0))+" ativos"+(rel.avisos.length?" • ⚠ "+rel.avisos.length+" aviso(s) de conferência":""));
     sRmvPreview(null);
     setTimeout(function(){sGMsg("")},7000);
   };
@@ -9883,7 +9910,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
     try{var vv=coletarVencimentosRF(d.cl);(vv||[]).forEach(function(v){if(v&&v.clienteId&&typeof v.dias==="number"&&v.dias>=0&&v.dias<=30)m[v.clienteId]=(m[v.clienteId]||0)+1});}catch(e){console.warn("[v551] vencimentos",e)}
     return m;
   },[d.cl]);
-  const linhas=React.useMemo(function(){
+  const linhasCli=React.useMemo(function(){
     return fl.map(function(c){
       var gp=Array.isArray(c.sv)&&c.sv.includes("patrimonio");
       var dados=gp?cvDadosAte(c):{iso:null,fonte:null,status:"na"};
@@ -9892,6 +9919,9 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       return {c:c,gp:gp,tipos:cvTiposCli(c),pat:gp?cvPatCli(c):0,fee:gp?0:feeMensalBRL(c),rend:gp?cvRendMesCli(c):null,dados:dados,semInter:its.length===0,nVenc:venc30PorCli[c.id]||0,acao:acoes[0]||null,nAcoes:acoes.length};
     });
   },[fl,itsPorCli,venc30PorCli]);
+  /* v567: integrantes do mesmo Grupo Familiar viram uma linha só (cada cadastro continua existindo) */
+  const linhas=React.useMemo(function(){return window.FamiliaCore?window.FamiliaCore.agruparLinhas(linhasCli):linhasCli;},[linhasCli]);
+  const[famAberta,sFamAberta]=useState({});
   const nChip={desat:linhas.filter(function(l){return l.gp&&(l.dados.status==="amber"||l.dados.status==="red"||l.dados.status==="none")}).length,seminter:linhas.filter(function(l){return l.semInter}).length,venc:linhas.filter(function(l){return l.nVenc>0}).length};
   const linhasF=linhas.filter(function(l){
     if(chipF==="desat")return l.gp&&(l.dados.status==="amber"||l.dados.status==="red"||l.dados.status==="none");
@@ -10289,16 +10319,17 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
                   <div style={{fontSize:10,color:T.orange,marginBottom:4}}>Nenhum cliente casou com os nomes do relatório — será criado um cadastro novo. Nome do cliente (titular):</div>
                   <input value={rmvPreview.nomeNovo} onChange={function(e){upd("nomeNovo",e.target.value)}} style={{...inpS,width:"100%"}}/>
                 </div>}
-                {existente&&<div style={{fontSize:10,color:T.t3,marginTop:6}}>As carteiras escolhidas abaixo substituem os ativos hoje importados desse cliente (um backup do cadastro é guardado antes). Objetivos e vínculos com ativos são preservados.</div>}
+                {existente&&<div style={{fontSize:10,color:T.t3,marginTop:6}}>As carteiras escolhidas abaixo substituem os ativos hoje importados desse cliente (um backup do cadastro é guardado antes). Objetivos e vínculos com ativos são preservados.{existente.grupoFamiliarNome?" "+existente.grupoFamiliarNome+": cada carteira pode ir para o integrante dela (👨‍👩‍👧 na lista abaixo).":""}</div>}
               </div>
               <div style={{marginBottom:14}}>
                 <div style={{fontSize:11,fontWeight:700,color:T.t2,marginBottom:6}}>Quem é quem</div>
                 {rel.titulares.map(function(t){var v=rmvPreview.mapa[t.nome]||"nao";return(
                   <div key={t.nome} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"8px 10px",border:"1px solid "+T.bdrL,borderRadius:10,marginBottom:6}}>
                     <div style={{flex:"1 1 160px",minWidth:0}}><div style={{fontSize:12,fontWeight:700,color:T.t1}}>{t.nome}</div><div style={{fontSize:10,color:T.t3}}>{t.posicoes.length} posições · {fm(t.soma)}</div></div>
-                    <select value={v} onChange={function(e){setPapel(t.nome,e.target.value)}} style={{...inpS,width:200}}>
+                    <select value={v} onChange={function(e){setPapel(t.nome,e.target.value)}} style={{...inpS,width:240}}>
                       <option value="titular">Titular (carteira principal)</option>
                       <option value="conjuge">Cônjuge</option>
+                      {rmvOutrosMembros(existente).map(function(m){return <option key={m.id} value={"m:"+m.id}>👨‍👩‍👧 {m.nome}</option>})}
                       <option value="nao">Não importar</option>
                     </select>
                   </div>)})}
@@ -10471,7 +10502,9 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
             </tr>
           </thead>
           <tbody>
-            {linhasF.map(function(l){
+            {linhasF.map(function(lf){
+              /* v567: linha da família (clique abre/fecha os integrantes) + linhas dos integrantes */
+              var linhaCli=function(l,sub){
               var c=l.c;
               var isExt=c.pais&&c.pais!=="BR";
               var co=isExt?getCountry(c.pais):null;
@@ -10481,16 +10514,17 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
               var dTip=l.gp?((l.dados.iso?("Dados até "+cvFmtDMA(l.dados.iso)+" · fonte: "+l.dados.fonte+(l.dados.aprox?" (data da importação)":"")+(l.dados.status==="ok"?" · em dia":l.dados.status==="amber"?" · 1 mês atrás do último mês fechado":" · "+l.dados.atraso+" meses atrás do último mês fechado")):"Sem dados de carteira importados")+" · última importação: "+(ts?new Date(ts).toLocaleString("pt-BR"):"nunca")):"";
               var rv=l.rend?l.rend.v:null;
               return (
-                <tr key={c.id} onClick={function(){os(c)}} tabIndex={0} onKeyDown={function(e){if(e.key==="Enter")os(c)}} style={{cursor:"pointer",borderBottom:"1px solid "+T.bdrL}}>
-                  <td style={{padding:"9px 12px",minWidth:220}}>
+                <tr key={c.id} onClick={function(){os(c)}} tabIndex={0} onKeyDown={function(e){if(e.key==="Enter")os(c)}} style={{cursor:"pointer",borderBottom:"1px solid "+T.bdrL,background:sub?"var(--wa02)":undefined}}>
+                  <td style={{padding:sub?"7px 12px 7px 34px":"9px 12px",minWidth:220}}>
                     <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
-                      <Av name={c.nome} sz={30} isPJ={c.isPJ}/>
+                      {sub&&<span aria-hidden="true" style={{color:T.t3,fontSize:12,marginLeft:-14}}>└</span>}
+                      <Av name={c.nome} sz={sub?26:30} isPJ={c.isPJ}/>
                       <div style={{minWidth:0}}>
                         <div style={{fontWeight:700,color:T.t1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:280}}>{c.nome}</div>
                         <div style={{fontSize:11,color:T.t3,display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
                           <span>{c.risco||"—"}</span>
                           {ti&&<span>· {ti}</span>}
-                          {c.grupoFamiliarNome&&<span>· Família: {c.grupoFamiliarNome}</span>}
+                          {c.grupoFamiliarNome&&!sub&&<span>· Família: {c.grupoFamiliarNome}</span>}
                           {isExt&&co&&<span title={"Reside em "+co.n} style={{color:"var(--c-sky)",fontWeight:700}}>· 🌐 {co.n}</span>}
                           {c.investExterior&&!isExt&&<span style={{color:"var(--c-sky)"}}>· investe no exterior</span>}
                         </div>
@@ -10529,6 +10563,51 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
                   </td>
                 </tr>
               );
+              };
+              if(!lf.fam)return linhaCli(lf,false);
+              var fam=lf.fam,aberta=!!famAberta[fam.id];
+              var alternar=function(){var o=Object.assign({},famAberta);o[fam.id]=!aberta;sFamAberta(o)};
+              var fd=lf.dados,fdCor=fd.status==="ok"?T.green:fd.status==="amber"?T.orange:T.red;
+              var frv=lf.rend?lf.rend.v:null;
+              var nomesM=fam.membros.map(function(m){return String(m.c.nome||"").split(" ")[0]}).join(", ");
+              var feeM=fam.membros.filter(function(m){return !m.gp}).reduce(function(s,m){return s+(m.fee||0)},0);
+              return <React.Fragment key={"fam_"+fam.id}>
+                <tr onClick={alternar} tabIndex={0} aria-expanded={aberta} onKeyDown={function(e){if(e.key==="Enter")alternar()}} title={aberta?"Recolher integrantes":"Ver integrantes"} style={{cursor:"pointer",borderBottom:"1px solid "+T.bdrL}}>
+                  <td style={{padding:"9px 12px",minWidth:220}}>
+                    <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
+                      <div style={{width:30,height:30,borderRadius:15,display:"flex",alignItems:"center",justifyContent:"center",background:"rgba(var(--gold-rgb),0.14)",border:"1px solid rgba(var(--gold-rgb),0.4)",fontSize:15,flexShrink:0}}>👨‍👩‍👧</div>
+                      <div style={{minWidth:0}}>
+                        <div style={{fontWeight:800,color:T.t1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:280}}>{fam.nome} <span aria-hidden="true" style={{fontSize:10,color:T.gold}}>{aberta?"▲":"▼"}</span></div>
+                        <div style={{fontSize:11,color:T.t3,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:280}}>1 cliente · {fam.membros.length} integrantes: {nomesM}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td style={{padding:"9px 12px",whiteSpace:"nowrap"}}>
+                    <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+                      {lf.tipos.map(function(t){var cc=tipoCor[t];return <span key={t} style={{fontSize:11,fontWeight:800,padding:"2px 8px",borderRadius:6,color:cc,background:cc+"17",border:"1px solid "+cc+"40"}}>{t}</span>;})}
+                      <span style={{fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:6,color:T.gold,border:"1px solid rgba(var(--gold-rgb),0.4)"}}>Família</span>
+                    </div>
+                  </td>
+                  <td style={{padding:"9px 12px",textAlign:"right",whiteSpace:"nowrap",fontFamily:"'JetBrains Mono'",fontWeight:800,color:T.t1}} title="Soma dos integrantes (cada um conta uma vez no total da carteira)">
+                    {lf.gp?fm(lf.pat):<span style={{color:T.t3,fontWeight:600}}>fee {fm(feeM)}</span>}
+                  </td>
+                  <td style={{padding:"9px 12px",textAlign:"right",whiteSpace:"nowrap",fontFamily:"'JetBrains Mono'",fontWeight:700,color:frv===null?T.t3:frv>0?T.green:frv<0?T.red:T.t3}} title="Média dos integrantes ponderada pelo patrimônio">
+                    {frv===null?"—":(frv>0?"+":"")+frv.toFixed(2)+"%"}
+                  </td>
+                  <td style={{padding:"9px 12px",whiteSpace:"nowrap"}} title={fd.iso?"Data do integrante mais atrasado — abra a família para ver cada um":"Sem dados de carteira importados"}>
+                    {!lf.gp?<span style={{color:T.t3}}>—</span>:fd.iso?(
+                      <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,fontWeight:700,color:fd.status==="ok"?T.t2:fdCor,padding:fd.status==="ok"?0:"2px 8px",borderRadius:6,background:fd.status==="ok"?"transparent":fdCor+"14",border:fd.status==="ok"?"none":"1px solid "+fdCor+"55"}}>
+                        {fd.status!=="ok"&&<span aria-hidden="true">{fd.status==="amber"?"●":"▲"}</span>}{cvFmtDMA(fd.iso)}<span style={{fontWeight:500,color:T.t3,fontSize:11}}>mais antigo</span>
+                      </span>
+                    ):<span style={{fontSize:12,fontWeight:700,color:T.red}}>▲ sem dados</span>}
+                  </td>
+                  <td style={{padding:"9px 12px",maxWidth:300}}>
+                    {lf.acao?<span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,fontWeight:600,color:T.t1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:"100%"}}><span aria-hidden="true">{lf.acao.ic}</span><span style={{overflow:"hidden",textOverflow:"ellipsis"}}>{lf.acao.ti}</span>{lf.nAcoes>1&&<span style={{fontSize:11,color:T.t3,fontWeight:700}}>+{lf.nAcoes-1}</span>}</span>:<span style={{fontSize:12,color:T.green,fontWeight:600}}>✓ Em dia</span>}
+                  </td>
+                  <td/>
+                </tr>
+                {aberta&&fam.membros.map(function(m){return linhaCli(m,true)})}
+              </React.Fragment>;
             })}
           </tbody>
         </table>
@@ -19203,7 +19282,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
   tabs.push({id:"particular",l:"⚙️ Particularidades"});
   
   if(c.sv.includes("milhas")) tabs.push({id:"milhas",l:"✈️ Mile$"});
-  if(c.grupoFamiliarId) tabs.push({id:"familiar",l:"Familia"});
+  if(c.grupoFamiliarId) tabs.push({id:"familiar",l:"👨‍👩‍👧 Família"});
 
   const[showSvcChange,sShowSvcChange]=useState(false);
   const[showFeeEdit,sShowFeeEdit]=useState(false);
@@ -19281,7 +19360,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               <Bg c={RC(c.risco)}>{c.risco}</Bg>
               {svBadges(c.sv)}
               {c.isPJ && <Bg c="cyan">🏢 PJ{c.cnpj?" · "+c.cnpj:""}</Bg>}
-              {c.grupoFamiliarNome && <Bg c="gold">Familia: {c.grupoFamiliarNome}</Bg>}
+              {c.grupoFamiliarNome && <span role="button" tabIndex={0} title="Ver a família" onClick={function(){sTab("familiar")}} onKeyDown={function(e){if(e.key==="Enter")sTab("familiar")}} style={{cursor:"pointer"}}><Bg c="gold">👨‍👩‍👧 {c.grupoFamiliarNome} →</Bg></span>}
               <button onClick={()=>sShowSvcChange(true)} style={{padding:"3px 8px",borderRadius:6,border:"1px dashed var(--wa10)",background:"transparent",color:T.t3,fontSize:10,cursor:"pointer",display:"flex",alignItems:"center",gap:3}}>✏️ Alterar</button>
             </div>
           </div>
@@ -26446,10 +26525,10 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         var rt=mbs.reduce(function(s,m){return s+receitaTotalBRL(m);},0);
         return <div style={{paddingBottom:20}}>
           <div style={{fontSize:15,fontWeight:800,color:T.gold,marginBottom:4}}>{c.grupoFamiliarNome}</div>
-          <div style={{fontSize:10,color:T.t3,marginBottom:14}}>{mbs.length} membros</div>
+          <div style={{fontSize:10,color:T.t3,marginBottom:14}}>{mbs.length} integrantes · na lista de clientes e nas contagens a família aparece como 1 cliente. Cada integrante mantém o próprio cadastro (ativos, Gorila, interações e histórico).</div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
             <Cd style={{padding:14}} hov={false} glow>
-              <div style={{fontSize:8,color:T.t3,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>Patrimonio Familiar</div>
+              <div style={{fontSize:8,color:T.t3,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>Patrimônio da família</div>
               <div style={{fontSize:18,fontWeight:900,color:T.gold,fontFamily:"'JetBrains Mono',monospace"}}>{fm(pt)}</div>
             </Cd>
             <Cd style={{padding:14}} hov={false} glow>
@@ -26470,7 +26549,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               <div style={{height:4,background:T.w3,borderRadius:2,overflow:"hidden",marginBottom:6}}>
                 <div style={{height:"100%",width:pct+"%",background:"linear-gradient(90deg,#D4A328,#F0D060)",borderRadius:2}}/>
               </div>
-              <div style={{fontSize:9,color:T.t3}}>Fee: <strong style={{color:T.green}}>{fm(mr)}/mes</strong>{!curr&&<span style={{color:T.gold,marginLeft:8}}>Ver ficha &rarr;</span>}</div>
+              <div style={{fontSize:9,color:T.t3}}>{(function(){var da=cvDadosAte(m);return da.iso?<span>Dados até <strong style={{color:da.status==="ok"?T.t2:da.status==="amber"?T.orange:T.red}}>{cvFmtDMA(da.iso)}</strong> · {da.fonte} · </span>:<span style={{color:T.red}}>Sem dados de carteira · </span>;})()}Fee: <strong style={{color:T.green}}>{fm(mr)}/mes</strong>{!curr&&<span style={{color:T.gold,marginLeft:8}}>Ver ficha &rarr;</span>}</div>
             </Cd>;
           })}
         </div>;
@@ -26806,7 +26885,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
             {/* === GRUPO FAMILIAR === */}
             <Cd style={{padding:18,marginBottom:12}} hov={false}>
               <div style={{fontSize:13,fontWeight:800,color:T.gold,marginBottom:10}}>Grupo Familiar</div>
-              <input type="text" placeholder="Ex: Familia Campelo" value={c.grupoFamiliarNome||""} onChange={function(e){var n=e.target.value;dp({t:"UC",p:{id:c.id,grupoFamiliarNome:n,grupoFamiliarId:n?(c.grupoFamiliarId||c.id+"_g"):null}});}} style={{width:"100%",padding:"8px 12px",background:T.w2,border:"1px solid "+T.bdrL,borderRadius:8,color:T.t1,fontSize:12,outline:"none",marginBottom:c.grupoFamiliarId?8:0}}/>
+              <div style={{fontSize:10,color:T.t3,marginBottom:8,lineHeight:1.5}}>Integrantes do mesmo grupo (ex.: casal + empresa da família) aparecem como <b>1 cliente</b> na lista e nas contagens, com o patrimônio somado. Cada um continua com o próprio cadastro, Gorila e histórico. Para desfazer, clique em "remover" ou apague o nome.</div>
+              <input type="text" placeholder="Ex: Família Silva" value={c.grupoFamiliarNome||""} onChange={function(e){var n=e.target.value;var gid=n?(c.grupoFamiliarId||c.id+"_g"):null;dp({t:"UC",p:{id:c.id,grupoFamiliarNome:n,grupoFamiliarId:gid}});if(n&&c.grupoFamiliarId)d.cl.forEach(function(x){if(x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId)dp({t:"UC",p:{id:x.id,grupoFamiliarNome:n}})});}} style={{width:"100%",padding:"8px 12px",background:T.w2,border:"1px solid "+T.bdrL,borderRadius:8,color:T.t1,fontSize:12,outline:"none",marginBottom:c.grupoFamiliarId?8:0}}/>
               {c.grupoFamiliarId && d.cl.filter(function(x){return x.id!==c.id&&!x.grupoFamiliarId;}).length>0 && (<select onChange={function(e){if(!e.target.value)return;dp({t:"UC",p:{id:e.target.value,grupoFamiliarId:c.grupoFamiliarId,grupoFamiliarNome:c.grupoFamiliarNome}});e.target.value="";}} style={{width:"100%",padding:"8px 12px",background:T.w2,border:"1px solid "+T.bdrL,borderRadius:8,color:T.t1,fontSize:12,outline:"none",marginTop:4}}><option value="">+ Adicionar membro...</option>{d.cl.filter(function(x){return x.id!==c.id&&!x.grupoFamiliarId;}).map(function(x){return <option key={x.id} value={x.id}>{x.nome}</option>;})}</select>)}
               {c.grupoFamiliarId && d.cl.filter(function(x){return x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId;}).map(function(m){return (<div key={m.id} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 10px",background:T.w2,borderRadius:7,marginTop:4}}><span style={{flex:1,fontSize:12}}>{m.nome}</span><span onClick={function(){dp({t:"UC",p:{id:m.id,grupoFamiliarId:null,grupoFamiliarNome:null}});}} style={{color:T.red,fontSize:10,cursor:"pointer"}}>remover</span></div>);})}
             </Cd>
@@ -44266,8 +44346,20 @@ function cvMontarPreview(){
     ];
     ana.controleFinanceiro={taxaMensalEstimada:0.9,reservaMinima:0,meses:{}};
   }
+  /* v567: ?famdemo=1 — família fictícia (casal + empresa) para a lista agrupada e a aba Família (dados inventados) */
+  var famDemo=[];
+  if(/[?&]famdemo=1(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
+    var fg={grupoFamiliarId:"prev_fam_rob_g",grupoFamiliarNome:"Família Moreira"};
+    var gr=function(fim,rent){return {periods:[{p:"No mês",rent:rent}],dataIni:"2026-11-01",dataFim:fim,importedAt:Date.now()}};
+    famDemo=[
+      Object.assign({id:"prev_fam_rob",nome:"Roberto Moreira",status:"ativo",risco:"Moderado",sv:["patrimonio"],txGestao:0.5,pat:1840000,patGorila:1840000,_ativosTs:Date.now()-7*86400000,_gorilaRent:gr("2026-11-24",0.0094),_ativosImport:[{tk:"CDB DEMO 112%",nm:"CDB Demo 112% CDI",tp:"cdb",inst:"XP Investimentos",posR:1840000}]},fg),
+      Object.assign({id:"prev_fam_ren",nome:"Renata Moreira",status:"ativo",risco:"Moderado",sv:["patrimonio"],txGestao:0.5,pat:760000,patGorila:760000,_ativosTs:Date.now()-5*86400000,_gorilaRent:gr("2026-11-26",0.0112),_ativosImport:[{tk:"LCA DEMO 95%",nm:"LCA Demo 95% CDI",tp:"lca",inst:"BTG Pactual",posR:760000}]},fg),
+      Object.assign({id:"prev_fam_emp",nome:"RM Participações Ltda",isPJ:true,status:"ativo",risco:"Moderado",sv:["patrimonio"],txGestao:0.5,pat:2310000,patGorila:2310000,_ativosTs:Date.now()-21*86400000,_gorilaRent:gr("2026-11-10",0.0081),_ativosImport:[{tk:"FUNDO DEMO RF",nm:"Fundo Demo Renda Fixa",tp:"fundo_rf",inst:"Itaú",posR:2310000}]},fg),
+      {id:"prev_casal_jc",nome:"Jonas e Clara Teixeira",status:"ativo",risco:"Moderado",tipoCli:"casal",sv:["patrimonio","planejamento"],feeFixo:600,txGestao:0.5,pat:520000,patGorila:520000,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr("2026-11-30",0.0101),conjuge:{nome:"Clara Teixeira",patGorila:310000,_ativosImport:[]},_ativosImport:[{tk:"TESOURO DEMO",nm:"Tesouro Demo IPCA+ 2032",tp:"tesouro",inst:"XP Investimentos",posR:520000}]}
+    ];
+  }
   return {
-    cl:[ana,bruno,carla,elena,erika,marcos,paula,allan,erikaL],
+    cl:[ana,bruno,carla,elena,erika,marcos,paula,allan,erikaL].concat(famDemo),
     it:[
       {id:"i1",cid:"prev_ana",data:"2026-07-01",txt:"Revisão de carteira"},
       {id:"i2",cid:"prev_carla",data:iso(-5),txt:"Relatório de outubro"},
@@ -45082,7 +45174,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v566</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v567</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -45424,7 +45516,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '566';
+  var SW_VERSION = '567';
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
