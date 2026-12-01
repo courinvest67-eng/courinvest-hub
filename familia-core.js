@@ -428,6 +428,48 @@
   /* Números em pt-BR no texto do relatório: "+1.08%" → "+1,08%", "0.74pp" → "0,74pp", "R$ 396.6k" → "R$ 396,6k".
      Mexe só no TEXTO (fora de tags, <style> e <script>) e só em número com ponto decimal seguido de %, pp, p.p.,
      " pontos percentuais", k ou M — milhar "1.444,30" e atributos (width:76.8%) não são tocados. */
+  /* v571: atribuição de performance por classe que SEMPRE fecha com a rentabilidade da carteira.
+     classes: [{classe, v (valor atual), ganho (R$ do mês pelo extrato, ou null se a classe não tem dado)}]
+     rent: rentabilidade da carteira no período (%) — a mesma mostrada no Resumo.
+     ganhoCarteira: ganho do período em R$ da carteira (resultado do extrato / soma dos integrantes) ou null.
+     Com dado: contribuição = rent × ganho da classe ÷ ganho da carteira; o ganho do extrato que não está
+     em nenhuma classe (ativo sem o dado do mês, evento, ativo liquidado) vira a linha "Outros / eventos".
+     Se o ganho da carteira não existe ou tem sinal oposto à rent. (ou é ~0): ganho da classe ÷ patrimônio
+     inicial e o resto em "Outros / eventos". Sem dado: peso × rent.
+     Arredondado em 2 casas e com a sobra de arredondamento na maior linha: Σ linhas == total (2 casas). */
+  function atribuicaoContribuicoes(classes, rent, ganhoCarteira, temReal) {
+    var r2 = function (x) { return Math.round((x + (x >= 0 ? 1e-9 : -1e-9)) * 100) / 100; };
+    var R = +rent || 0, total = r2(R), lst = (classes || []).filter(function (c) { return c && c.classe; });
+    var tv = lst.reduce(function (t, c) { return t + (+c.v || 0); }, 0);
+    var linhas = [], resto = 0;
+    var somaG = lst.reduce(function (t, c) { return t + (typeof c.ganho === "number" && isFinite(c.ganho) ? c.ganho : 0); }, 0);
+    var temG = temReal !== false && lst.some(function (c) { return typeof c.ganho === "number" && isFinite(c.ganho); });
+    if (temG) {
+      var G = typeof ganhoCarteira === "number" && isFinite(ganhoCarteira) ? ganhoCarteira : somaG;
+      if (Math.abs(G) > 0.005 && Math.abs(R) > 1e-9 && G * R > 0) {
+        var f = R / G;
+        linhas = lst.map(function (c) { return { classe: c.classe, contrib: (typeof c.ganho === "number" ? c.ganho : 0) * f }; });
+      } else {
+        var pi = tv - G;
+        if (!(pi > 0)) pi = tv;
+        linhas = lst.map(function (c) { return { classe: c.classe, contrib: pi > 0 ? (typeof c.ganho === "number" ? c.ganho : 0) / pi * 100 : 0 }; });
+      }
+      resto = R - linhas.reduce(function (t, l) { return t + l.contrib; }, 0);
+    } else {
+      linhas = lst.map(function (c) { return { classe: c.classe, contrib: tv > 0 ? R * (+c.v || 0) / tv : 0 }; });
+    }
+    linhas.forEach(function (l) { l.contrib = r2(l.contrib); });
+    var soma = linhas.reduce(function (t, l) { return t + l.contrib; }, 0);
+    var dif = r2(total - soma);
+    if (Math.abs(resto) >= 0.005 && Math.abs(dif) >= 0.005) {
+      linhas.push({ classe: "Outros / eventos", contrib: dif, outros: true });
+    } else if (Math.abs(dif) >= 0.005 && linhas.length) {
+      var mx = linhas.reduce(function (m, l) { return Math.abs(l.contrib) > Math.abs(m.contrib) ? l : m; }, linhas[0]);
+      mx.contrib = r2(mx.contrib + dif);
+    }
+    return { total: total, linhas: linhas };
+  }
+
   function ptBrNumerosHtml(html) {
     var partes = String(html || "").split(/(<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]*>)/i);
     for (var i = 0; i < partes.length; i++) {
@@ -448,5 +490,5 @@
     return out;
   }
 
-  return { ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, elegivelComeCotas: elegivelComeCotas, avisoComeCotas: avisoComeCotas, COME_COTAS_PCT_MIN: COME_COTAS_PCT_MIN, ptBrNumerosHtml: ptBrNumerosHtml, mesclarRent: mesclarRent, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
+  return { VERSAO: "571", ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, elegivelComeCotas: elegivelComeCotas, avisoComeCotas: avisoComeCotas, COME_COTAS_PCT_MIN: COME_COTAS_PCT_MIN, ptBrNumerosHtml: ptBrNumerosHtml, atribuicaoContribuicoes: atribuicaoContribuicoes, mesclarRent: mesclarRent, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
 });
