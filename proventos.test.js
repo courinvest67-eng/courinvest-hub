@@ -10,10 +10,11 @@ function trecho(ini, fim) {
 }
 var parser = trecho("/* ===== v572 PROVENTOS PARSER START", "/* ===== v572 PROVENTOS PARSER END");
 var helpers = trecho("const proventoEmBRL=function", "/* ===== v572 PROVENTOS GORILA AUTO START");
-var auto = trecho("/* ===== v572 PROVENTOS GORILA AUTO START", "/* === FEE BASE");
+var auto = trecho("/* ===== v572 PROVENTOS GORILA AUTO START", "/* ===== v573 YIELD RENDA PASSIVA START");
+var yieldH = trecho("/* ===== v573 YIELD RENDA PASSIVA START", "/* === FEE BASE");
 var ctx = { console: console };
 vm.createContext(ctx);
-vm.runInContext(parser + "\n" + helpers + "\n" + auto + "\nthis.R={parse:cvParseProventosGorila,ext:proventoEhExterior,kpis:kpisProventos,porMes:proventosPorMes,arq:cvProventosDoArquivoGorila,mesclar:cvMesclarProventosGorila,idg:cvIdProventoGorila,nomeArq:cvNomeDoArquivoProventos,ehArq:cvEhArquivoProventos};", ctx);
+vm.runInContext(parser + "\n" + helpers + "\n" + auto + "\n" + yieldH + "\nthis.R={parse:cvParseProventosGorila,ext:proventoEhExterior,kpis:kpisProventos,porMes:proventosPorMes,arq:cvProventosDoArquivoGorila,mesclar:cvMesclarProventosGorila,idg:cvIdProventoGorila,nomeArq:cvNomeDoArquivoProventos,ehArq:cvEhArquivoProventos,base:cvEhAtivoBaseRendaPassiva,rf:cvEhRendaFixaOuCaixa,custo:cvCustoAquisicaoBRL,yld:cvKpisRendaPassiva,fmt:cvFmtPct};", ctx);
 var R = ctx.R, falhas = 0;
 function truth(nome, c) { if (!c) { falhas++; console.error("FALHOU " + nome); } else console.log("ok " + nome); }
 function eq(nome, a, b) { var ok = JSON.stringify(a) === JSON.stringify(b); truth(nome + (ok ? "" : " (" + JSON.stringify(a) + " != " + JSON.stringify(b) + ")"), ok); }
@@ -118,5 +119,46 @@ truth("relatório: 12 meses terminam no mês do relatório", /provMesFim=_provMe
 truth("relatório: recebido no mês", /Recebido em '\+provMesLbl/.test(rel));
 truth("relatório: sem en-US nem toFixed em valores de dinheiro", !/en-US/.test(rel) && !/usdRateRel\.toFixed/.test(rel));
 truth("relatório: sem termos internos no texto", !/Gorila|importad|extrato/i.test(rel.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").match(/'[^'\n]*'|"[^"\n]*"/g).join(" ")));
+
+/* ===== v573: DY/DoC só sobre renda variável ===== */
+var at = [
+  { tk: "ABCD11", tp: "fii", posR: 10000, qtd: 100, pm: 80, pa: 100, _gClasse: "Renda Variável", _gSubCl: "FIIs" },
+  { tk: "IFRA11", tp: "fii", posR: 2000, qtd: 20, pm: 90, pa: 100, _gClasse: "Renda Variável", _gSubCl: "FIIs" },
+  { tk: "AAPL", tp: "stock_us", posR: 8000, qtd: 10, pm: 100, pa: 800, ehUSD: true, _gClasse: "Investimento No Exterior", _gSubCl: "Renda Variável" },
+  { tk: "SHY", tp: "etf_int", posR: 5000, qtd: 20, pm: 50, pa: 250, ehUSD: true, _gClasse: "Investimento No Exterior", _gSubCl: "Renda Variável" },
+  { tk: "BOXX", tp: "etf_int", posR: 3000, qtd: 10, pm: 60, pa: 300, _gClasse: "Investimento No Exterior", _gSubCl: "Renda Variável" },
+  { tk: "LFT 2027", tp: "tesouro", posR: 20000, qtd: 1, pm: 18000, pa: 20000, _gClasse: "Renda Fixa", _gSubCl: "Indexado a Juros" },
+  { tk: "Dólar", tp: "caixa", posR: 600, qtd: 100, pm: 5.5, pa: 6, _gClasse: "Moedas", _gSubCl: "Moeda" }
+];
+truth("FII e FI-Infra (classe Renda Variável) entram na base", R.base(at[0]) && R.base(at[1]));
+truth("ação no exterior entra na base", R.base(at[2]));
+truth("SHY e BOXX (renda fixa / caixa no exterior) ficam de fora da base", !R.base(at[3]) && !R.base(at[4]) && R.rf(at[3]) && R.rf(at[4]));
+truth("Tesouro e caixa ficam de fora", !R.base(at[5]) && !R.base(at[6]) && R.rf(at[5]) && R.rf(at[6]));
+eq("custo de ação do exterior com PM já em R$ não multiplica câmbio (q×pm=1000, não 5500)", R.custo(at[2], 5.5), 1000);
+var usdPm = { tk: "MSFT", tp: "stock_us", posR: 5500, qtd: 10, pm: 80, pa: 100, _gClasse: "Investimento No Exterior" };
+eq("custo só converte quando o preço fecha em dólar (q×pa×fx ≈ posição)", Math.round(R.custo(usdPm, 5.5)), 4400);
+var hoje = new Date(2026, 11, 1); /* 1/12/2026 */
+var cli = { proventos: [
+  { ativo: "ABCD11", tipo: "rendimento", dataPagamento: "2026-06-10", valor: 120, moeda: "BRL" },
+  { ativo: "IFRA11", tipo: "rendimento", dataPagamento: "2026-06-10", valor: 80, moeda: "BRL" },
+  { ativo: "AAPL", tipo: "dividendo", dataPagamento: "2026-06-15", valor: 50, moeda: "BRL", valorOriginal: 1, quantidade: 10 },
+  { ativo: "SHY", tipo: "rendimento", dataPagamento: "2026-06-15", valor: 40, moeda: "BRL", valorOriginal: 0.1, quantidade: 20 },
+  { ativo: "LFT 2027", tipo: "rendimento", dataPagamento: "2026-06-15", valor: 200, moeda: "BRL" },
+  { ativo: "ABCD11", tipo: "rendimento", dataPagamento: "2024-06-10", valor: 999, moeda: "BRL" }
+] };
+var y = R.yld(cli, at, { hoje: hoje, cambio: 5.5 });
+eq("numerador: só RV (120+80+50), SHY e Tesouro fora, velho fora", [Math.round(y.recebido), y.nProv, y.nProvRF], [250, 3, 2]);
+eq("patrimônio da base: FII+FI-Infra+AAPL, sem SHY/BOXX/LFT/caixa", [y.pat, y.patBR, y.patEXT, y.nAtivos], [20000, 12000, 8000, 3]);
+eq("custo da base (8000+1800+1000)", [y.custo, y.custoBR, y.custoEXT], [10800, 9800, 1000]);
+eq("DY geral / BR / EXT", [+y.dy.toFixed(4), +y.dyBR.toFixed(4), +y.dyEXT.toFixed(4)], [1.25, 1.6667, 0.625]);
+eq("DoC geral / BR / EXT", [+y.doc.toFixed(4), +y.docBR.toFixed(2), +y.docEXT.toFixed(2)], [+(250/10800*100).toFixed(4), +((200/9800)*100).toFixed(2), 5]);
+var soRF = R.yld({ proventos: [{ ativo: "LFT 2027", tipo: "rendimento", dataPagamento: "2026-06-15", valor: 200, moeda: "BRL" }] }, [at[5]], { hoje: hoje });
+eq("carteira só de renda fixa: DY e DoC zerados (não usa patrimônio total)", [soRF.dy, soRF.doc, soRF.pat, soRF.recebido], [0, 0, 0, 0]);
+eq("formato pt-BR do percentual", R.fmt(12.641), "12,64%");
+truth("ficha e relatório usam cvKpisRendaPassiva", html.indexOf("var yld=cvKpisRendaPassiva(c,enr") >= 0 && html.indexOf("var yldRel=cvKpisRendaPassiva(c,enr") >= 0);
+truth("rótulos: patrimônio em renda variável", html.indexOf("recebido / patrimônio em renda variável") >= 0 && html.indexOf("custo de aquisição em renda variável") >= 0);
+truth("barra lateral deriva a versão de CV_VERSAO, não fica em v571", html.indexOf('{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"573")}') >= 0 && html.indexOf("var CV_VERSAO=\"573\"") >= 0);
+var relY = trecho("v573: DY/DoC só sobre renda variável", "MOVIMENTAÇÕES DO PERÍODO");
+truth("relatório: sem termos internos na seção de yield", !/Gorila|importad|extrato/i.test(relY.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")));
 console.log(falhas ? falhas + " falha(s)" : "tudo ok");
 process.exit(falhas ? 1 : 0);
