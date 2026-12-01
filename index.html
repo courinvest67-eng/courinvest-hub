@@ -8201,6 +8201,86 @@ function RebalanceamentoView({data:d,dispatch:dp,onGoClient}){
   </div>;
 }
 
+/* Lê do extrato Gorila (planilha) a rentabilidade consolidada, o resultado do período e as datas.
+   v569: fica no topo para o import em massa e o "📥 Gorila" da ficha usarem a mesma leitura. */
+var cvGorilaRentDoAoa=function(aoa,pv){
+    var patBruto=0,resultadoPer=0,dataIni="",dataFim="",aportesPer=0,retiradasPer=0,captacaoPer=0;
+    var _excelDateToISO=function(v){
+      if(v instanceof Date)return v.toISOString().split("T")[0];
+      if(typeof v==="number"&&v>40000&&v<60000){
+        var _d=new Date(Math.round((v-25569)*86400*1000));
+        return _d.toISOString().split("T")[0];
+      }
+      return String(v||"").substring(0,10);
+    };
+    /* Mesma cadeia de rótulos clássicos (e mesma precedência) do import individual */
+    for(var i=0;i<Math.min(aoa.length,30);i++){
+      var label=String(aoa[i][0]||"").toLowerCase().trim();
+      var rawVal=aoa[i][1];
+      if(!label)continue;
+      if(label.indexOf("patrim")>=0 && patBruto===0)patBruto=typeof rawVal==="number"?rawVal:pv(rawVal);
+      else if(label.indexOf("resultado")>=0 && resultadoPer===0)resultadoPer=typeof rawVal==="number"?rawVal:pv(rawVal);
+      else if(label.indexOf("data inicial")>=0)dataIni=_excelDateToISO(rawVal);
+      else if(label.indexOf("data final")>=0)dataFim=_excelDateToISO(rawVal);
+      else if(label.indexOf("aporte")>=0||label.indexOf("aplica")>=0||label.indexOf("depos")>=0)aportesPer=typeof rawVal==="number"?rawVal:pv(rawVal);
+      else if(label.indexOf("resgate")>=0||label.indexOf("retirad")>=0||label.indexOf("saqu")>=0)retiradasPer=typeof rawVal==="number"?rawVal:pv(rawVal);
+      else if(label.indexOf("capta")>=0||label.indexOf("fluxo")>=0)captacaoPer=typeof rawVal==="number"?rawVal:pv(rawVal);
+    }
+    /* Se só veio "captação líquida" e não os dois separados, usa ela como líquido (positivo=aporte, negativo=retirada) */
+    if(captacaoPer!==0 && aportesPer===0 && retiradasPer===0){
+      if(captacaoPer>0)aportesPer=captacaoPer;
+      else retiradasPer=Math.abs(captacaoPer);
+    }
+    if(captacaoPer===0)captacaoPer=aportesPer-retiradasPer;
+
+    var gorilaRent=null;
+    var rentSectionRow=-1;
+    for(var i=0;i<Math.min(aoa.length,30);i++){
+      var c0=String(aoa[i][0]||"").toLowerCase();
+      if(c0.indexOf("rentabilidade da carteira")>=0){rentSectionRow=i;break}
+    }
+    if(rentSectionRow>=0){
+      /* Header row: [Periodo, Sharpe, Volatilidade, Rentabilidade, IBOV, CDI, IPCA] */
+      var rentPeriods=[];
+      for(var i=rentSectionRow+2;i<Math.min(rentSectionRow+10,aoa.length);i++){
+        var r=aoa[i];if(!r)continue;
+        var per=String(r[0]||"").trim();
+        if(!per||per.toLowerCase().indexOf("atribui")>=0||per.toLowerCase().indexOf("posição")>=0)break;
+        var sharpe=typeof r[1]==="number"?r[1]:pv(r[1]);
+        var vol=typeof r[2]==="number"?r[2]:pv(r[2]);
+        var rent=typeof r[3]==="number"?r[3]:pv(r[3]);
+        var ibov=typeof r[4]==="number"?r[4]:pv(r[4]);
+        var cdi=typeof r[5]==="number"?r[5]:pv(r[5]);
+        var ipca=typeof r[6]==="number"?r[6]:pv(r[6]);
+        rentPeriods.push({p:per,sharpe:sharpe,vol:vol,rent:rent,ibov:ibov,cdi:cdi,ipca:ipca});
+      }
+      if(rentPeriods.length>0){
+        gorilaRent={periods:rentPeriods,resultado:resultadoPer,dataIni:dataIni,dataFim:dataFim,aportes:aportesPer,retiradas:retiradasPer,captacao:captacaoPer,importedAt:Date.now()};
+      }
+    }
+    /* Fallback: se não achou tabela de rentabilidade mas tem movimentações, cria gorilaRent mínimo */
+    if(!gorilaRent && (aportesPer>0||retiradasPer>0||captacaoPer!==0) && dataIni && dataFim){
+      gorilaRent={periods:[],resultado:resultadoPer,dataIni:dataIni,dataFim:dataFim,aportes:aportesPer,retiradas:retiradasPer,captacao:captacaoPer,importedAt:Date.now()};
+    }
+
+    var atribuicao=[];
+    var atribRow=-1;
+    for(var i=0;i<Math.min(aoa.length,35);i++){
+      var c0=String(aoa[i][0]||"").toLowerCase();
+      if(c0.indexOf("atribuição de performance")>=0||c0.indexOf("atribuicao de performance")>=0){atribRow=i;break}
+    }
+    if(atribRow>=0){
+      for(var i=atribRow+2;i<Math.min(atribRow+15,aoa.length);i++){
+        var r=aoa[i];if(!r)continue;
+        var classe=String(r[0]||"").trim();
+        if(!classe||classe.toLowerCase()==="posição"||classe.toLowerCase()==="total")break;
+        var pct=typeof r[1]==="number"?r[1]:pv(r[1]);
+        if(classe&&classe.toLowerCase()!=="classe")atribuicao.push({classe:classe,pct:pct});
+      }
+    }
+    if(gorilaRent&&atribuicao.length>0)gorilaRent.atribuicao=atribuicao;
+    return {gorilaRent:gorilaRent};
+  };
 function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
   const[se,sSe]=useState("");const[showAdd,sShowAdd]=useState(false);
   const gorilaRef=React.useRef(null);
@@ -8371,84 +8451,8 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
      período ao lado das posições do arquivo novo. Agora os dois caminhos usam exatamente a mesma lógica. */
   /* Excel: resumo (Resultado/Data inicial/final/aportes/retiradas/captação) + tabela "Rentabilidade da
      carteira" + "Atribuição de performance". Retorna {gorilaRent} (null se o arquivo não trouxer nada). */
-  var gorilaRentDoAoa=function(aoa,pv){
-    var patBruto=0,resultadoPer=0,dataIni="",dataFim="",aportesPer=0,retiradasPer=0,captacaoPer=0;
-    var _excelDateToISO=function(v){
-      if(v instanceof Date)return v.toISOString().split("T")[0];
-      if(typeof v==="number"&&v>40000&&v<60000){
-        var _d=new Date(Math.round((v-25569)*86400*1000));
-        return _d.toISOString().split("T")[0];
-      }
-      return String(v||"").substring(0,10);
-    };
-    /* Mesma cadeia de rótulos clássicos (e mesma precedência) do import individual */
-    for(var i=0;i<Math.min(aoa.length,30);i++){
-      var label=String(aoa[i][0]||"").toLowerCase().trim();
-      var rawVal=aoa[i][1];
-      if(!label)continue;
-      if(label.indexOf("patrim")>=0 && patBruto===0)patBruto=typeof rawVal==="number"?rawVal:pv(rawVal);
-      else if(label.indexOf("resultado")>=0 && resultadoPer===0)resultadoPer=typeof rawVal==="number"?rawVal:pv(rawVal);
-      else if(label.indexOf("data inicial")>=0)dataIni=_excelDateToISO(rawVal);
-      else if(label.indexOf("data final")>=0)dataFim=_excelDateToISO(rawVal);
-      else if(label.indexOf("aporte")>=0||label.indexOf("aplica")>=0||label.indexOf("depos")>=0)aportesPer=typeof rawVal==="number"?rawVal:pv(rawVal);
-      else if(label.indexOf("resgate")>=0||label.indexOf("retirad")>=0||label.indexOf("saqu")>=0)retiradasPer=typeof rawVal==="number"?rawVal:pv(rawVal);
-      else if(label.indexOf("capta")>=0||label.indexOf("fluxo")>=0)captacaoPer=typeof rawVal==="number"?rawVal:pv(rawVal);
-    }
-    /* Se só veio "captação líquida" e não os dois separados, usa ela como líquido (positivo=aporte, negativo=retirada) */
-    if(captacaoPer!==0 && aportesPer===0 && retiradasPer===0){
-      if(captacaoPer>0)aportesPer=captacaoPer;
-      else retiradasPer=Math.abs(captacaoPer);
-    }
-    if(captacaoPer===0)captacaoPer=aportesPer-retiradasPer;
-
-    var gorilaRent=null;
-    var rentSectionRow=-1;
-    for(var i=0;i<Math.min(aoa.length,30);i++){
-      var c0=String(aoa[i][0]||"").toLowerCase();
-      if(c0.indexOf("rentabilidade da carteira")>=0){rentSectionRow=i;break}
-    }
-    if(rentSectionRow>=0){
-      /* Header row: [Periodo, Sharpe, Volatilidade, Rentabilidade, IBOV, CDI, IPCA] */
-      var rentPeriods=[];
-      for(var i=rentSectionRow+2;i<Math.min(rentSectionRow+10,aoa.length);i++){
-        var r=aoa[i];if(!r)continue;
-        var per=String(r[0]||"").trim();
-        if(!per||per.toLowerCase().indexOf("atribui")>=0||per.toLowerCase().indexOf("posição")>=0)break;
-        var sharpe=typeof r[1]==="number"?r[1]:pv(r[1]);
-        var vol=typeof r[2]==="number"?r[2]:pv(r[2]);
-        var rent=typeof r[3]==="number"?r[3]:pv(r[3]);
-        var ibov=typeof r[4]==="number"?r[4]:pv(r[4]);
-        var cdi=typeof r[5]==="number"?r[5]:pv(r[5]);
-        var ipca=typeof r[6]==="number"?r[6]:pv(r[6]);
-        rentPeriods.push({p:per,sharpe:sharpe,vol:vol,rent:rent,ibov:ibov,cdi:cdi,ipca:ipca});
-      }
-      if(rentPeriods.length>0){
-        gorilaRent={periods:rentPeriods,resultado:resultadoPer,dataIni:dataIni,dataFim:dataFim,aportes:aportesPer,retiradas:retiradasPer,captacao:captacaoPer,importedAt:Date.now()};
-      }
-    }
-    /* Fallback: se não achou tabela de rentabilidade mas tem movimentações, cria gorilaRent mínimo */
-    if(!gorilaRent && (aportesPer>0||retiradasPer>0||captacaoPer!==0) && dataIni && dataFim){
-      gorilaRent={periods:[],resultado:resultadoPer,dataIni:dataIni,dataFim:dataFim,aportes:aportesPer,retiradas:retiradasPer,captacao:captacaoPer,importedAt:Date.now()};
-    }
-
-    var atribuicao=[];
-    var atribRow=-1;
-    for(var i=0;i<Math.min(aoa.length,35);i++){
-      var c0=String(aoa[i][0]||"").toLowerCase();
-      if(c0.indexOf("atribuição de performance")>=0||c0.indexOf("atribuicao de performance")>=0){atribRow=i;break}
-    }
-    if(atribRow>=0){
-      for(var i=atribRow+2;i<Math.min(atribRow+15,aoa.length);i++){
-        var r=aoa[i];if(!r)continue;
-        var classe=String(r[0]||"").trim();
-        if(!classe||classe.toLowerCase()==="posição"||classe.toLowerCase()==="total")break;
-        var pct=typeof r[1]==="number"?r[1]:pv(r[1]);
-        if(classe&&classe.toLowerCase()!=="classe")atribuicao.push({classe:classe,pct:pct});
-      }
-    }
-    if(gorilaRent&&atribuicao.length>0)gorilaRent.atribuicao=atribuicao;
-    return {gorilaRent:gorilaRent};
-  };
+  /* v569: a função mora fora do componente (cvGorilaRentDoAoa) para o "📥 Gorila" da ficha usar a mesma leitura */
+  var gorilaRentDoAoa=cvGorilaRentDoAoa;
   /* PDF ("Relatório por período"): coluna "Período" da tabela "Resultado financeiro" (rent + CDI/IPCA/Ibov).
      Retorna null se a tabela não for encontrada — quem chama decide o fallback (preserva o existente). */
   var gorilaRentDoPdf=function(lines){
@@ -13221,6 +13225,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
             else if(inst.match(/safra/i))inst="Safra";
 
             if(posR>0||qtd>0){
+              /* v569: nomes longos que truncam igual (ex.: dois fundos "CLASSE ÚNICA DE …") não podem dividir o
+                 mesmo tk — senão um sobrescreve o outro na carteira (mesma regra do import em massa) */
+              var tkBaseC=tk,tkIdxC=0;while(imported.some(function(x){return x.tk===tk&&x.nm!==ativo})){tkIdxC++;tk=tkBaseC+" "+tkIdxC;}
               imported.push({tk:tk,nm:ativo,tp:tp,qtd:qtd,pm:pm,pa:preco||pm,inst:inst,venc:vencDate,posR:posR});
             }
           }
@@ -13239,6 +13246,37 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         }
 
         
+        /* v569: extrato COMPLETO do Gorila (planilha com Patrimônio Bruto) = a carteira inteira na data do extrato.
+           Antes o "📥 Gorila" da ficha só juntava os ativos novos aos que já estavam (o que tinha saído da carteira
+           ou mudado de nome ficava lá, com valor antigo) e NÃO atualizava a rentabilidade/resultado do mês — o
+           patrimônio ia para a data nova, mas a soma dos ativos e o ganho do mês continuavam de uma importação
+           anterior (relatório com Patrimônio ≠ soma do quadro por integrante, ganho que não mudava).
+           Agora: substitui a lista (mantém só as posições da EFG, que vêm de outro extrato), atualiza o
+           _gorilaRent pelo mesmo leitor do import em massa e re-vincula objetivos pelo nome do ativo. */
+        var _extratoCompleto=!!(isExcel&&patBruto>0&&headerRow>=0);
+        if(_extratoCompleto){
+          var _efgMantidos=(c._ativosImport||[]).filter(function(a){return a._fonteImportacao==="efg"});
+          /* mesmo ativo que já estava na carteira (mesmo nome): mantém a classificação e os campos extras que
+             vieram do import em massa (tipo, classe/subclasse do Gorila, rent. do ativo) — só posição e preços mudam */
+          var _antPorNm={};(c._ativosImport||[]).forEach(function(a){var nn=String(a.nm||"").trim().toLowerCase();if(nn&&a._fonteImportacao!=="efg"&&!_antPorNm[nn])_antPorNm[nn]=a;});
+          var _finais=imported.map(function(imp){var ant=_antPorNm[String(imp.nm||"").trim().toLowerCase()];if(!ant)return imp;var o=Object.assign({},ant,imp,{tp:ant.tp||imp.tp});delete o._gRentPct;delete o._gRentRs;delete o._liquidado;return o;}).concat(_efgMantidos);
+          var _grNovo=(typeof cvGorilaRentDoAoa==="function")?cvGorilaRentDoAoa(rows,pv).gorilaRent:null;
+          var _objs=c.objetivos||[];
+          if(_objs.length&&(c._ativosImport||[]).length){
+            var _mapaTk={};
+            (c._ativosImport||[]).forEach(function(aOld){var nn=String(aOld.nm||"").trim().toLowerCase();if(!nn)return;var mt=_finais.find(function(aNew){return String(aNew.nm||"").trim().toLowerCase()===nn});if(mt&&mt.tk!==aOld.tk)_mapaTk[aOld.tk]=mt.tk;});
+            if(Object.keys(_mapaTk).length)_objs=_objs.map(function(o){if(!o.ativosVinculados||!o.ativosVinculados.length)return o;return Object.assign({},o,{ativosVinculados:o.ativosVinculados.map(function(t){return _mapaTk[t]||t})})});
+          }
+          var _patEfg=_efgMantidos.length?(+c._patrimonioEFG||0):0;
+          var _ymC=new Date().getFullYear()+"-"+String(new Date().getMonth()+1).padStart(2,"0");
+          var _histC=(c.patHistorico||[]).filter(function(h){return h.ym!==_ymC});
+          var _custoC=_finais.reduce(function(s,a){return s+((+a.qtd||0)*(+a.pm||0))},0);
+          _histC=[{ym:_ymC,pat:patBruto+_patEfg,custo:_custoC,ts:Date.now()}].concat(_histC).sort(function(a,b){return a.ym.localeCompare(b.ym)}).slice(-36);
+          sAtivos(_finais);
+          dp({t:"UC",p:{id:c.id,_ativosImport:_finais,_ativosTs:Date.now(),pat:patBruto+_patEfg,patGorila:patBruto+_patEfg,_gorilaRent:_grNovo||null,objetivos:_objs,patHistorico:_histC,_patrimonioEFG:_patEfg}});
+          sCorrMsg("✅ "+imported.length+" ativos importados de "+file.name+" (Pat: "+fmF(patBruto)+")"+(_grNovo?" • rentabilidade do mês atualizada":""));
+          return;
+        }
         var _mergedFinal=[];
         sAtivos(function(prev){
           var merged=[].concat(prev);
@@ -14550,13 +14588,18 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         body+=secTitle('👨‍👩‍👧','Patrimônio por Integrante');
         var _ehCasalV=!!c._familia.casal;
         body+='<p class="cv-lead">'+(_ehCasalV?('A carteira de <strong>'+c._familia.nome+'</strong> é acompanhada como uma carteira única do casal. Este relatório soma as carteiras dos dois titulares; abaixo, a parte de cada um.'):('A '+c._familia.nome+' é acompanhada como uma carteira única. Este relatório soma as carteiras de todos os integrantes; abaixo, a parte de cada um.'))+'</p>';
-        body+='<table style="width:100%;border-collapse:collapse;font-size:11px;margin:8px 0 6px"><thead><tr style="text-align:left;color:#6B7489;font-size:9px;letter-spacing:1px;text-transform:uppercase"><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35)">Integrante</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Patrimônio</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">'+(_ehCasalV?'% do casal':'% da família')+'</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Rent. no mês</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Dados até</th></tr></thead><tbody>';
+        body+='<table style="width:100%;border-collapse:collapse;font-size:11px;margin:8px 0 6px"><thead><tr style="text-align:left;color:#6B7489;font-size:9px;letter-spacing:1px;text-transform:uppercase"><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35)">Integrante</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Patrimônio</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">'+(_ehCasalV?'% do casal':'% da família')+'</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Rent. no mês</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Ganho no mês</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Dados até</th></tr></thead><tbody>';
+        var _fGanhoTot=null,_fGanhoEst=false;
         _fm.forEach(function(m){
           var _rm=typeof m.rentMes==="number"?((m.rentMes>=0?"+":"")+(m.rentMes*100).toFixed(2).replace(".",",")+"%"):"—";
           var _dt=m.dataFim?String(m.dataFim).slice(0,10).split("-").reverse().join("/"):"—";
-          body+='<tr><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);font-weight:700;color:#0A1628">'+m.nome+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;font-family:JetBrains Mono,monospace">'+fmF(m.pat||0)+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right">'+(_ftot>0?((m.pat||0)/_ftot*100).toFixed(1).replace(".",","):"0")+'%</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:'+((m.rentMes||0)>=0?'#0F9D58':'#D14343')+'">'+_rm+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:#6B7489">'+_dt+'</td></tr>';
+          /* v569: ganho de cada integrante — a soma desta coluna é o "Ganho do mês" do Resumo */
+          var _gm=typeof m.ganhoMes==="number"?((m.ganhoMes>=0?"+":"−")+fmF(Math.abs(m.ganhoMes))+(m.ganhoEstimado?"*":"")):"—";
+          if(typeof m.ganhoMes==="number"){_fGanhoTot=(_fGanhoTot||0)+m.ganhoMes;if(m.ganhoEstimado)_fGanhoEst=true;}
+          body+='<tr><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);font-weight:700;color:#0A1628">'+m.nome+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;font-family:JetBrains Mono,monospace">'+fmF(m.pat||0)+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right">'+(_ftot>0?((m.pat||0)/_ftot*100).toFixed(1).replace(".",","):"0")+'%</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:'+((m.rentMes||0)>=0?'#0F9D58':'#D14343')+'">'+_rm+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;font-family:JetBrains Mono,monospace;color:'+((m.ganhoMes||0)>=0?'#0F9D58':'#D14343')+'">'+_gm+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:#6B7489">'+_dt+'</td></tr>';
         });
-        body+='<tr><td style="padding:10px;font-weight:900;color:#0A1628">'+(_ehCasalV?'Total do casal':'Total da família')+'</td><td style="padding:10px;text-align:right;font-weight:900;font-family:JetBrains Mono,monospace;color:#B8860B">'+fmF(_ftot)+'</td><td style="padding:10px;text-align:right;font-weight:700">100%</td><td></td><td></td></tr></tbody></table>';
+        body+='<tr><td style="padding:10px;font-weight:900;color:#0A1628">'+(_ehCasalV?'Total do casal':'Total da família')+'</td><td style="padding:10px;text-align:right;font-weight:900;font-family:JetBrains Mono,monospace;color:#B8860B">'+fmF(_ftot)+'</td><td style="padding:10px;text-align:right;font-weight:700">100%</td><td style="padding:10px;text-align:right;font-weight:700">'+(function(){var r=window.FamiliaCore&&window.FamiliaCore.rentMesDe?window.FamiliaCore.rentMesDe(c._gorilaRent):null;return typeof r==="number"?((r>=0?"+":"")+(r*100).toFixed(2).replace(".",",")+"%"):"";})()+'</td><td style="padding:10px;text-align:right;font-weight:900;font-family:JetBrains Mono,monospace">'+(_fGanhoTot===null?'':((_fGanhoTot>=0?"+":"−")+fmF(Math.abs(_fGanhoTot))))+'</td><td></td></tr></tbody></table>';
+        if(_fGanhoEst)body+='<div style="font-size:10px;color:#6B7489;margin-top:4px">* ganho estimado (patrimônio × rentabilidade do mês) — o extrato desse integrante não trouxe o resultado em R$.</div>';
         body+='<div style="font-size:10px;color:#6B7489;margin-top:6px">A rentabilidade '+(_ehCasalV?'do casal':'da família')+' é a média dos integrantes ponderada pelo patrimônio.</div>';
       }
       if(secAtiva("resumoExec")){
@@ -14706,6 +14749,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
 
         /* 1. Usa patHistorico salvo (mais preciso) */
         var hist=(c.patHistorico||[]).slice().sort(function(a,b){return a.ym.localeCompare(b.ym)});
+        var _histReconstruido=false;
 
         /* 2. Se histórico insuficiente, reconstrói via Gorila */
         if(hist.length<2 && c._gorilaRent){
@@ -14737,7 +14781,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               var ym2=d2.getFullYear()+"-"+String(d2.getMonth()+1).padStart(2,"0");
               tempHist.push({ym:ym2,pat:Math.round(patIni*Math.pow(1+rentMes,mi)),custo:0});
             }
-            hist=tempHist;
+            hist=tempHist;_histReconstruido=true;
           } else if(periods.length>1){
             /* Fallback retroativo sem dataIni */
             var agora2=new Date();var tempH2=[];var patAc2=patAtualGraf;
@@ -14749,7 +14793,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               patAc2=patAc2/(1+(usePeriods[pi2].rent||0));
               agora2.setMonth(agora2.getMonth()-1);
             }
-            if(tempH2.length>=2)hist=tempH2;
+            if(tempH2.length>=2){hist=tempH2;_histReconstruido=true;}
           }
         }
 
@@ -14768,6 +14812,14 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
           }
         }
 
+        /* v569: o ponto atual da Evolução Patrimonial é o MESMO patrimônio do card do Resumo (centavos inclusos).
+           Antes a curva reconstruída arredondava para reais e o histórico salvo podia trazer o valor de uma
+           importação anterior no mês do relatório. */
+        if(hist.length>=2){
+          var _lh=hist[hist.length-1],_drH=(typeof dataRef!=="undefined"&&dataRef)||new Date();
+          var _ymRH=_drH.getFullYear()+"-"+String(_drH.getMonth()+1).padStart(2,"0");
+          if(_histReconstruido||String(_lh.ym)>=_ymRH)hist[hist.length-1]=Object.assign({},_lh,{pat:patAtualGraf});
+        }
         if(hist.length<2)return;
         body+=secTitle('📈','Evolução Patrimonial');
         var W=700,H=200,PL=70,PR=20,PT=20,PB=40;
@@ -44598,11 +44650,12 @@ function cvMontarPreview(){
       return arr;
     };
     famDemo=famDemo.concat([
-      Object.assign({id:"prev_fam_tia",nome:"Tiago Duarte",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"padrao2",txGestao:0.1,pat:184250.40,patGorila:184250.40,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr2(0.0091,1590.2),_ativosImport:monta(23,184250.40,1,"TIAGO")},fg2),
+      Object.assign({id:"prev_fam_tia",nome:"Tiago Duarte",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"padrao2",txGestao:0.1,pat:184250.40,patGorila:184250.40,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr2(0.0091,1590.2),/* v569: lista de ativos "velha" — um ativo que já saiu da carteira ficou na lista (soma > patrimônio) */
+        _ativosImport:monta(23,184250.40,1,"TIAGO").concat([{tk:"TIAGO ANTIGO",nm:"TIAGO Ativo vendido (importação anterior)",tp:"cdb",inst:"XP Investimentos",qtd:1,pm:1200,pa:1250.30,posR:1250.30,_gClasse:"Renda Fixa"}])},fg2),
       Object.assign({id:"prev_fam_bia",nome:"Bianca Lemos",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"padrao2",txGestao:0.1,pat:207318.60,patGorila:207318.60,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr2(0.0104,2270.4),_ativosImport:monta(18,207318.60,3,"BIANCA")},fg2),
       /* casal num cadastro só (titular + cônjuge), como sai da importação do Relatório Mensal consolidado: sem tipoCli */
-      {id:"prev_casal_cl",nome:"Caio e Luana Prado",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"padrao2",txGestao:0.1,pat:248410.55,patGorila:248410.55,_ativosTs:Date.now()-3*86400000,_gorilaRent:gr2(0.0087,2161.2),_ativosImport:monta(12,248410.55,2,"CAIO"),
-        conjuge:{nome:"Luana Prado",patGorila:131377.2,_gorilaRent:gr2(0.0112,1471.4),_ativosImport:monta(9,131377.2,4,"LUANA")}}
+      {id:"prev_casal_cl",nome:"Caio e Luana Prado",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"padrao2",txGestao:0.1,pat:248410.55,patGorila:248410.55,_ativosTs:Date.now()-3*86400000,_gorilaRent:gr2(0.0087,2161.2),_ativosImport:monta(12,248410.55-830.15,2,"CAIO") /* v569: soma dos ativos < patrimônio */,
+        conjuge:{nome:"Luana Prado",patGorila:131377.2,_gorilaRent:gr2(0.0112,0) /* v569: extrato sem resultado em R$ → ganho estimado */,_ativosImport:monta(9,131377.2,4,"LUANA")}}
     ]);
   }
   return {
@@ -45423,7 +45476,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v568</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v569</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -45765,7 +45818,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '568';
+  var SW_VERSION = '569';
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
