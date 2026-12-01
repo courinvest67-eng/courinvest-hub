@@ -152,15 +152,58 @@
     return partes.map(function (x, i) { return { valor: x / 100, pct: soma > 0 ? (bases[i] > 0 ? bases[i] : 0) / soma : 1 / n }; });
   }
 
-  /* Junta os históricos de rentabilidade: cada período (No mês, 12 meses…) é a média ponderada pelo patrimônio
-     dos integrantes que têm aquele período. Valores em R$ (resultado, aportes…) são somados. */
-  function combinarGorilaRent(ms) {
-    var com = ms.filter(function (m) { return m && m._gorilaRent; });
+  /* v568: cada CARTEIRA conta separado — o titular e, se houver, o cônjuge (cada um com o seu patrimônio,
+     os seus ativos e o seu _gorilaRent). Antes o peso da rentabilidade usava o patrimônio com o cônjuge,
+     mas só a rentabilidade do titular, e o cônjuge sumia do quadro por integrante. */
+  function patTitular(m) {
+    var p = (m && (+m.patGorila || +m.pat)) || 0;
+    if (!p && m && m._ativosImport && m._ativosImport.length) p = somaAtivos(m._ativosImport);
+    return p;
+  }
+  function patConjuge(m) {
+    if (!m || !m.conjuge) return 0;
+    var p = +m.conjuge.patGorila || 0;
+    if (!p && m.conjuge._ativosImport && m.conjuge._ativosImport.length) p = somaAtivos(m.conjuge._ativosImport);
+    return p;
+  }
+  function conjugeTemCarteira(m) { return !!(m && m.conjuge && (patConjuge(m) > 0 || (m.conjuge._ativosImport || []).length)); }
+  /* Casal num cadastro só costuma ter o nome do casal ("Davi e Marta", "Caio e Luana Prado"): no quadro
+     por integrante a linha do titular mostra só o titular ("Davi", "Caio Prado"). */
+  function nomeTitular(m) {
+    var nome = String((m && m.nome) || "").trim();
+    if (!m || !m.conjuge) return nome;
+    if (m.nomeTitular) return String(m.nomeTitular);
+    var partes = nome.split(/\s+e\s+|\s*&\s*/i);
+    if (partes.length !== 2) return nome;
+    var cj = primeiroNome(m.conjuge.nome || m.conjuge.nomeConjuge || "");
+    var seg = partes[1].trim().split(/\s+/), pri = partes[0].trim().split(/\s+/);
+    if (!cj || primeiroNome(seg[0]) !== cj) return nome;
+    return pri.length === 1 && seg.length > 1 ? pri[0] + " " + seg[seg.length - 1] : partes[0].trim();
+  }
+  function carteiras(m) {
+    var out = [{ id: m.id, nome: nomeTitular(m), pat: patTitular(m), gr: m._gorilaRent || null, ativos: m._ativosImport || [], email: m.email || "", perf12m: m._gorila12mPerf || null, hist: m.patHistorico || null }];
+    if (conjugeTemCarteira(m)) out.push({ id: m.id + "#conjuge", nome: m.conjuge.nome || m.conjuge.nomeConjuge || "Cônjuge", pat: patConjuge(m), gr: m.conjuge._gorilaRent || null, ativos: m.conjuge._ativosImport || [], email: m.conjuge.email || "", conjuge: true, perf12m: m.conjuge._gorila12mPerf || null, hist: m.conjuge.patHistorico || null });
+    return out;
+  }
+  function rentMesDe(gr) {
+    if (!gr || !gr.periods || !gr.periods.length) return null;
+    var pm = gr.periods.find(function (x) { return /m[eê]s/i.test(String(x.p)) && !/\d/.test(String(x.p)); })
+      || gr.periods.find(function (x) { return /^per[ií]odo$/i.test(String(x.p).trim()); }) || gr.periods[0];
+    return pm && typeof pm.rent === "number" ? pm.rent : null;
+  }
+
+  /* Junta os históricos de rentabilidade: cada período (Último Mês, 12m…) é a média ponderada pelo patrimônio
+     das carteiras que têm aquele período. Valores em R$ (aportes…) são somados. O resultado do mês é a soma
+     dos resultados; carteira sem resultado em R$ entra com patrimônio × rentabilidade do mês (estimado). */
+  function combinarGorilaRent(lista) {
+    var unid = [];
+    (lista || []).forEach(function (x) { if (!x) return; if (x.gr !== undefined && x.pat !== undefined) unid.push(x); else carteiras(x).forEach(function (u) { unid.push(u); }); });
+    var com = unid.filter(function (u) { return u.gr; });
     if (!com.length) return null;
     var ordem = [], porP = {};
-    com.forEach(function (m) {
-      var w = patMembro(m) || 0;
-      (m._gorilaRent.periods || []).forEach(function (pp) {
+    com.forEach(function (u) {
+      var w = u.pat || 0;
+      (u.gr.periods || []).forEach(function (pp) {
         if (!pp || pp.p == null) return;
         if (!porP[pp.p]) { porP[pp.p] = { p: pp.p, sw: 0, sr: 0, n: 0, bench: pp }; ordem.push(pp.p); }
         if (typeof pp.rent === "number") { porP[pp.p].sr += pp.rent * (w > 0 ? w : 1); porP[pp.p].sw += (w > 0 ? w : 1); porP[pp.p].n++; }
@@ -170,53 +213,115 @@
       var x = porP[k], b = x.bench;
       return { p: k, rent: x.sw > 0 ? x.sr / x.sw : null, cdi: b.cdi, ibov: b.ibov, ipca: b.ipca, sharpe: null, vol: null, integrantes: x.n };
     });
-    var soma = function (k) { var t = 0, tem = false; com.forEach(function (m) { var v = m._gorilaRent[k]; if (typeof v === "number") { t += v; tem = true; } }); return tem ? t : undefined; };
-    var datas = function (k) { return com.map(function (m) { return m._gorilaRent[k]; }).filter(function (v) { return typeof v === "string" && /^\d{4}-\d{2}/.test(v); }).sort(); };
+    var soma = function (k) { var t = 0, tem = false; com.forEach(function (u) { var v = u.gr[k]; if (typeof v === "number") { t += v; tem = true; } }); return tem ? t : undefined; };
+    var resultado = undefined, estimado = false;
+    if (com.some(function (u) { return typeof u.gr.resultado === "number" && u.gr.resultado !== 0; })) {
+      resultado = 0;
+      com.forEach(function (u) {
+        if (typeof u.gr.resultado === "number" && u.gr.resultado !== 0) resultado += u.gr.resultado;
+        else { var r = rentMesDe(u.gr); if (r !== null) { resultado += (u.pat || 0) * r; estimado = true; } }
+      });
+    }
+    var datas = function (k) { return com.map(function (u) { return u.gr[k]; }).filter(function (v) { return typeof v === "string" && /^\d{4}-\d{2}/.test(v); }).sort(); };
     var fins = datas("dataFim"), inis = datas("dataIni");
-    return { periods: periods, resultado: soma("resultado"), aportes: soma("aportes"), retiradas: soma("retiradas"), captacao: soma("captacao"),
-      dataIni: inis[0] || undefined, dataFim: fins[0] || undefined, importedAt: Math.min.apply(null, com.map(function (m) { return m._gorilaRent.importedAt || Date.now(); })), _familia: true };
+    return { periods: periods, resultado: resultado, resultadoEstimado: estimado || undefined, aportes: soma("aportes"), retiradas: soma("retiradas"), captacao: soma("captacao"),
+      dataIni: inis[0] || undefined, dataFim: fins[0] || undefined, importedAt: Math.min.apply(null, com.map(function (u) { return u.gr.importedAt || Date.now(); })), _familia: true };
   }
 
-  /* Cliente "virtual" da família para o relatório mensal e o Painel do Cliente: soma de todos os integrantes,
-     com o id do integrante principal (é nele que ficam o status de aprovado/enviado do relatório).
-     Nunca é gravado: só existe na hora de montar o relatório / o painel. */
-  function montarClienteFamilia(c, lista, info) {
-    if (!ehFamilia(c, lista)) return null;
-    var ms = membrosAtivos(c, lista), P = principal(ms), nome = nomeFamilia(ms);
-    info = info || {};
-    var ativos = [], prov = [], movs = [], objs = [], sv = [];
+  /* Monta o cliente "virtual" (nunca gravado) a partir de uma lista de cadastros: soma de TODAS as carteiras
+     (titulares e cônjuges), ativos de todos marcados com o titular, rentabilidade ponderada, resultado somado.
+     É o mesmo formato para a família (Grupo Familiar) e para o casal num cadastro só (titular + cônjuge). */
+  function montarVirtual(ms, P, nome, extra) {
+    var ativos = [], prov = [], movs = [], objs = [], sv = [], unid = [];
     var tagar = function (arr, quem) { return (arr || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; o._titular = quem; return o; }); };
     ms.forEach(function (m) {
-      ativos = ativos.concat(tagar(m._ativosImport, m.nome));
-      if (m.conjuge && m.conjuge._ativosImport) ativos = ativos.concat(tagar(m.conjuge._ativosImport, m.conjuge.nome || m.nome));
+      carteiras(m).forEach(function (u) { unid.push(u); ativos = ativos.concat(tagar(u.ativos, u.nome)); });
       prov = prov.concat(m.proventos || []); movs = movs.concat(m.movimentacoes || []); objs = objs.concat(m.objetivos || []);
       (m.sv || []).forEach(function (x) { if (sv.indexOf(x) < 0) sv.push(x); });
     });
-    var pats = ms.map(patMembro), tot = pats.reduce(function (s, x) { return s + x; }, 0);
+    var tot = unid.reduce(function (s, u) { return s + (u.pat || 0); }, 0);
     var tsAt = ms.map(function (m) { return m._ativosTs || 0; }).filter(Boolean);
     var v = {};
     for (var k in P) v[k] = P[k];
-    var outros = ms.filter(function (m) { return m !== P; });
     v.id = P.id; v.nome = nome; v._familiaVirtual = true; v.tipoCli = "familia"; v.conjuge = null;
-    v.integrantes = [P].concat(outros).map(function (m) { return { nome: m.nome, papel: "integrante" }; });
+    var ordemU = unid.filter(function (u) { return u.id === P.id; }).concat(unid.filter(function (u) { return u.id !== P.id; }));
+    v.integrantes = ordemU.map(function (u) { return { nome: u.nome, papel: "integrante" }; });
     v.sv = sv; v.pat = tot; v.patGorila = tot; v._patrimonioEFG = ms.reduce(function (s, m) { return s + (+m._patrimonioEFG || 0); }, 0);
     v._ativosImport = ativos; v._ativosTs = tsAt.length ? Math.min.apply(null, tsAt) : 0;
-    v._gorilaRent = combinarGorilaRent(ms) || undefined;
+    v._gorilaRent = combinarGorilaRent(unid) || undefined;
     v._relCourinvest = null; v._relMensal = null;
+    /* Séries que só valem somadas: só entram se TODAS as carteiras tiverem; senão ficam de fora
+       (o relatório reconstrói pelo _gorilaRent somado) — nunca mostra a série de um só como se fosse de todos. */
+    v._gorila12mPerf = unid.every(function (u) { return u.perf12m && u.perf12m.periods && u.perf12m.periods.length; })
+      ? (function () { var g = combinarGorilaRent(unid.map(function (u) { return { pat: u.pat, gr: u.perf12m }; })); return g ? { periods: g.periods, dataIni: g.dataIni, dataFim: g.dataFim, importedAt: g.importedAt, _familia: true } : undefined; })()
+      : undefined;
+    v.patHistorico = (function () {
+      if (!unid.every(function (u) { return u.hist && u.hist.length >= 2; })) return [];
+      var porYm = {};
+      unid.forEach(function (u, i) { u.hist.forEach(function (h) { if (!h || !h.ym) return; var x = porYm[h.ym] || (porYm[h.ym] = { ym: h.ym, pat: 0, custo: 0, n: {} }); if (!x.n[i]) { x.n[i] = 1; x.pat += +h.pat || 0; x.custo += +h.custo || 0; } }); });
+      return Object.keys(porYm).sort().map(function (k) { return porYm[k]; }).filter(function (x) { return Object.keys(x.n).length === unid.length; }).map(function (x) { return { ym: x.ym, pat: x.pat, custo: x.custo }; });
+    })();
+    if (ms.some(function (m) { return m !== P && m._vestRent; })) v._vestRent = undefined;
     v.proventos = prov; v.movimentacoes = movs; v.objetivos = objs;
     v._familia = {
-      id: c.grupoFamiliarId, nome: nome, principalId: P.id,
-      membros: ms.map(function (m, i) {
-        var rm = null, gr = m._gorilaRent;
-        if (gr && gr.periods) { var pm = gr.periods.find(function (x) { return /m[eê]s/i.test(String(x.p)) && !/\d/.test(String(x.p)); }) || gr.periods[0]; if (pm && typeof pm.rent === "number") rm = pm.rent; }
-        return { id: m.id, nome: m.nome, pat: pats[i], pct: tot > 0 ? pats[i] / tot : 0, dataFim: gr && gr.dataFim || null, rentMes: rm, email: m.email || "" };
+      id: extra.id, nome: nome, principalId: P.id, casal: !!extra.casal,
+      membros: unid.map(function (u) {
+        return { id: u.id, nome: u.nome, pat: u.pat, pct: tot > 0 ? u.pat / tot : 0, dataFim: u.gr && u.gr.dataFim || null, rentMes: rentMesDe(u.gr), email: u.email, conjuge: !!u.conjuge };
       })
     };
+    return v;
+  }
+
+  /* Cliente "virtual" da família para o relatório mensal e o Painel do Cliente: soma de todos os integrantes,
+     com o id do integrante principal (é nele que ficam o status de aprovado/enviado do relatório). */
+  function montarClienteFamilia(c, lista, info) {
+    if (!ehFamilia(c, lista)) return null;
+    var ms = membrosAtivos(c, lista), P = principal(ms);
+    info = info || {};
+    var v = montarVirtual(ms, P, nomeFamilia(ms), { id: c.grupoFamiliarId });
     if (info.emailsTodos) v.emailsFamilia = ms.map(function (m) { return m.email; }).filter(Boolean);
     return v;
   }
 
+  /* v568: casal num cadastro só (titular + cônjuge com carteira) — mesmo relatório da família:
+     patrimônio somado, quadro por titular, rentabilidade ponderada e resultado somado. */
+  function montarClienteCasal(c) {
+    if (!c || c._familiaVirtual || !conjugeTemCarteira(c)) return null;
+    return montarVirtual([c], c, c.nome, { id: c.id, casal: true });
+  }
+
   /* Lista do envio de relatórios: cada família vira um item só (o cliente virtual); integrantes não recebem relatório separado. */
+  /* v568: junta linhas do MESMO ativo (mesmo ticker) vindas de carteiras diferentes — ex.: Tesouro Selic,
+     saldo em conta ou o mesmo FII nos dois integrantes da família. Soma posição, quantidade, custo,
+     ganho e resultado do mês; preço médio ponderado pela quantidade e rentabilidade do ativo ponderada
+     pela posição. Nada se perde: a soma das posições é sempre a soma das carteiras. Ativo sem ticker
+     fica como está (linha própria). */
+  function somarAtivosIguais(arr) {
+    var porTk = {}, out = [];
+    (arr || []).forEach(function (a) {
+      if (!a) return;
+      var k = a.tk ? String(a.tk) : "";
+      var cur = k ? porTk[k] : null;
+      var p0 = cur ? +cur.posR || 0 : 0, p1 = +a.posR || 0;
+      /* Só junta quando dá para somar sem converter moeda: os dois com posição em R$ (posR) ou os dois sem.
+         Caso misto (raro) fica em linhas separadas — o total continua certo. */
+      if (!cur || ((p0 > 0) !== (p1 > 0))) {
+        var o = {}; for (var f in a) o[f] = a[f];
+        if (k && !cur) porTk[k] = o;
+        out.push(o); return;
+      }
+      var q0 = +cur.qtd || 0, q1 = +a.qtd || 0;
+      if (q0 + q1 > 0 && (+cur.pm || +a.pm)) cur.pm = ((+cur.pm || 0) * q0 + (+a.pm || 0) * q1) / (q0 + q1);
+      if (p0 + p1 > 0 && (cur._gRentPct != null || a._gRentPct != null)) cur._gRentPct = ((+cur._gRentPct || 0) * p0 + (+a._gRentPct || 0) * p1) / (p0 + p1);
+      if (p0 > 0) cur.posR = p0 + p1;
+      cur.qtd = q0 + q1;
+      ["cT", "ganho", "_gRentRs", "_gEventosTot"].forEach(function (f) { if (cur[f] != null || a[f] != null) cur[f] = (+cur[f] || 0) + (+a[f] || 0); });
+      if (a._titular && cur._titular && String(cur._titular).split(" + ").indexOf(a._titular) < 0) cur._titular = cur._titular + " + " + a._titular;
+      if (cur._liquidado && !a._liquidado) cur._liquidado = false;
+    });
+    return out;
+  }
+
   function colapsarParaRelatorio(clientes, lista) {
     var vistos = {}, out = [];
     (clientes || []).forEach(function (c) {
@@ -228,5 +333,5 @@
     return out;
   }
 
-  return { ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, montarClienteFamilia: montarClienteFamilia, colapsarParaRelatorio: colapsarParaRelatorio, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
+  return { ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
 });

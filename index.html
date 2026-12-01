@@ -2278,6 +2278,12 @@ function cvClienteFamilia(c){
   var lista=window._cvTodosClientes||((window._courinvestData||{}).cl)||[];
   return window.FamiliaCore.montarClienteFamilia(c,lista);
 }
+/* v568: cliente do RELATÓRIO de patrimônio — família (Grupo Familiar) ou casal num cadastro só (titular + cônjuge
+   com carteira) viram o mesmo cliente virtual: patrimônio somado, quadro por integrante, rentabilidade ponderada. */
+function cvClienteRelatorio(c){
+  if(!c||!window.FamiliaCore||c._familiaVirtual)return null;
+  return cvClienteFamilia(c)||(window.FamiliaCore.montarClienteCasal?window.FamiliaCore.montarClienteCasal(c):null);
+}
 function cvProjetarPortal(c){
   if(!window.PortalCore||!c)return null;
   /* v567: integrante de família vê o painel da FAMÍLIA (patrimônio somado), com o acesso/e-mail/controle financeiro dele */
@@ -4100,7 +4106,12 @@ function Dash({data:d,onSel:os,goTo}){
       return ativo&&(temGP||temFin);
     });
     /* v567: família = UM relatório (cliente virtual com o patrimônio somado); integrantes não recebem relatório separado */
-    return window.FamiliaCore?window.FamiliaCore.colapsarParaRelatorio(base,d.cl):base;
+    if(!window.FamiliaCore)return base;
+    /* v568: casal num cadastro só (titular + cônjuge com carteira) = mesmo relatório da família */
+    return window.FamiliaCore.colapsarParaRelatorio(base,d.cl).map(function(c){
+      if(!c||c._familiaVirtual||!(c.sv&&c.sv.includes("patrimonio"))||!window.FamiliaCore.montarClienteCasal)return c;
+      return window.FamiliaCore.montarClienteCasal(c)||c;
+    });
   })();
 
   const MES_NOMES=["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
@@ -12324,9 +12335,13 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var cj=(c.conjuge&&c.conjuge._ativosImport)||[];
     if(viewCasal==="titular")return t;
     if(viewCasal==="conjuge")return cj;
+    /* v568: o mesmo ativo (mesmo ticker) em mais de uma carteira vira UMA linha com os valores SOMADOS.
+       Antes, ativos repetidos dentro da lista do titular se sobrescreviam (map[a.tk]=a) — no relatório
+       da família (que junta as carteiras de todos os integrantes numa lista só) o Tesouro, o saldo em
+       conta, os FIIs etc. que os dois tinham ficavam só com o valor de um, e o patrimônio saía menor. */
+    if(window.FamiliaCore&&window.FamiliaCore.somarAtivosIguais)return window.FamiliaCore.somarAtivosIguais(t.concat(cj));
     var map={};
-    t.forEach(function(a){map[a.tk]=Object.assign({},a);});
-    cj.forEach(function(a){
+    t.concat(cj).forEach(function(a){
       if(map[a.tk]){map[a.tk]=Object.assign({},map[a.tk],{posR:(+map[a.tk].posR||0)+(+a.posR||0),qtd:(+map[a.tk].qtd||0)+(+a.qtd||0),cT:(+map[a.tk].cT||0)+(+a.cT||0),ganho:(+map[a.tk].ganho||0)+(+a.ganho||0)});}
       else{map[a.tk]=Object.assign({},a);}
     });
@@ -13947,9 +13962,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
      não duplicar essa lógica em cada um. */
   /* v567: integrante de família gera o relatório da família (um só, patrimônio somado) */
   var gerarRelFamilia=function(tipo){
-    var fv=cvClienteFamilia(c);if(!fv)return false;
-    sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório da "+fv.nome+"…</body></html>");
-    gerarRelatorioHtmlHeadless(fv,d,tipo).then(function(h){if(h)sReportHtml(h);else{sReportHtml(null);alert("Não consegui gerar o relatório da família. Tente de novo.");}});
+    var fv=cvClienteRelatorio(c);if(!fv)return false;
+    sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
+    gerarRelatorioHtmlHeadless(fv,d,tipo).then(function(h){if(h)sReportHtml(h);else{sReportHtml(null);alert("Não consegui gerar o relatório de "+fv.nome+". Tente de novo.");}});
     return true;
   };
   var gerarRelMensal=function(taxaCambio){
@@ -14533,15 +14548,16 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         var _ftot=_fm.reduce(function(s,m){return s+(m.pat||0)},0);
         body+='<!-- PAGE_BREAK -->';
         body+=secTitle('👨‍👩‍👧','Patrimônio por Integrante');
-        body+='<p class="cv-lead">A '+c._familia.nome+' é acompanhada como uma carteira única. Este relatório soma as carteiras de todos os integrantes; abaixo, a parte de cada um.</p>';
-        body+='<table style="width:100%;border-collapse:collapse;font-size:11px;margin:8px 0 6px"><thead><tr style="text-align:left;color:#6B7489;font-size:9px;letter-spacing:1px;text-transform:uppercase"><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35)">Integrante</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Patrimônio</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">% da família</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Rent. no mês</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Dados até</th></tr></thead><tbody>';
+        var _ehCasalV=!!c._familia.casal;
+        body+='<p class="cv-lead">'+(_ehCasalV?('A carteira de <strong>'+c._familia.nome+'</strong> é acompanhada como uma carteira única do casal. Este relatório soma as carteiras dos dois titulares; abaixo, a parte de cada um.'):('A '+c._familia.nome+' é acompanhada como uma carteira única. Este relatório soma as carteiras de todos os integrantes; abaixo, a parte de cada um.'))+'</p>';
+        body+='<table style="width:100%;border-collapse:collapse;font-size:11px;margin:8px 0 6px"><thead><tr style="text-align:left;color:#6B7489;font-size:9px;letter-spacing:1px;text-transform:uppercase"><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35)">Integrante</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Patrimônio</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">'+(_ehCasalV?'% do casal':'% da família')+'</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Rent. no mês</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Dados até</th></tr></thead><tbody>';
         _fm.forEach(function(m){
           var _rm=typeof m.rentMes==="number"?((m.rentMes>=0?"+":"")+(m.rentMes*100).toFixed(2).replace(".",",")+"%"):"—";
           var _dt=m.dataFim?String(m.dataFim).slice(0,10).split("-").reverse().join("/"):"—";
           body+='<tr><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);font-weight:700;color:#0A1628">'+m.nome+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;font-family:JetBrains Mono,monospace">'+fmF(m.pat||0)+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right">'+(_ftot>0?((m.pat||0)/_ftot*100).toFixed(1).replace(".",","):"0")+'%</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:'+((m.rentMes||0)>=0?'#0F9D58':'#D14343')+'">'+_rm+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:#6B7489">'+_dt+'</td></tr>';
         });
-        body+='<tr><td style="padding:10px;font-weight:900;color:#0A1628">Total da família</td><td style="padding:10px;text-align:right;font-weight:900;font-family:JetBrains Mono,monospace;color:#B8860B">'+fmF(_ftot)+'</td><td style="padding:10px;text-align:right;font-weight:700">100%</td><td></td><td></td></tr></tbody></table>';
-        body+='<div style="font-size:10px;color:#6B7489;margin-top:6px">A rentabilidade da família é a média dos integrantes ponderada pelo patrimônio.</div>';
+        body+='<tr><td style="padding:10px;font-weight:900;color:#0A1628">'+(_ehCasalV?'Total do casal':'Total da família')+'</td><td style="padding:10px;text-align:right;font-weight:900;font-family:JetBrains Mono,monospace;color:#B8860B">'+fmF(_ftot)+'</td><td style="padding:10px;text-align:right;font-weight:700">100%</td><td></td><td></td></tr></tbody></table>';
+        body+='<div style="font-size:10px;color:#6B7489;margin-top:6px">A rentabilidade '+(_ehCasalV?'do casal':'da família')+' é a média dos integrantes ponderada pelo patrimônio.</div>';
       }
       if(secAtiva("resumoExec")){
       /* Quebra de página antes do Resumo Executivo: sem isso, essa seção fica "colada" logo
@@ -25935,7 +25951,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               }
             };
             /* v567: integrante de família → o relatório é o da família (mesma ficha oculta, com o cliente virtual) */
-            var _famRel=(!c._familiaVirtual&&tipoRel!=="planejamento")?cvClienteFamilia(c):null;
+            var _famRel=(!c._familiaVirtual&&tipoRel!=="planejamento")?cvClienteRelatorio(c):null;
             if(_famRel){
               gerarRelatorioHtmlHeadless(_famRel,d,tipoRel).then(function(h){_finalizarAuto(h||null);});
               return null;
@@ -44553,7 +44569,7 @@ function cvMontarPreview(){
   }
   /* v567: ?famdemo=1 — família fictícia (casal + empresa) para a lista agrupada e a aba Família (dados inventados) */
   var famDemo=[];
-  if(/[?&]famdemo=1(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
+  if(/[?&]famdemo=[12](?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
     var fg={grupoFamiliarId:"prev_fam_rob_g",grupoFamiliarNome:"Família Moreira"};
     var gr=function(fim,rent){return {periods:[{p:"Último Mês",rent:rent,cdi:0.0089,ipca:0.0033}],dataIni:"2026-11-01",dataFim:fim,importedAt:Date.now()}};
     famDemo=[
@@ -44562,6 +44578,32 @@ function cvMontarPreview(){
       Object.assign({id:"prev_fam_emp",nome:"RM Participações Ltda",isPJ:true,status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"gp4",txGestao:0.125,pat:2310000,patGorila:2310000,_ativosTs:Date.now()-21*86400000,_gorilaRent:gr("2026-11-10",0.0081),_ativosImport:[{tk:"FUNDO DEMO RF",nm:"Fundo Demo Renda Fixa",tp:"fundo_rf",inst:"Itaú",posR:2310000}]},fg),
       {id:"prev_casal_jc",nome:"Jonas e Clara Teixeira",status:"ativo",risco:"Moderado",tipoCli:"casal",sv:["patrimonio","planejamento"],feeFixo:600,txGestao:0.5,pat:520000,patGorila:520000,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr("2026-11-30",0.0101),conjuge:{nome:"Clara Teixeira",patGorila:310000,_ativosImport:[]},_ativosImport:[{tk:"TESOURO DEMO",nm:"Tesouro Demo IPCA+ 2032",tp:"tesouro",inst:"XP Investimentos",posR:520000}]}
     ];
+  }
+  /* v568: ?famdemo=2 — casal fictício com carteiras do Gorila que têm ATIVOS EM COMUM (mesmo ticker nos dois),
+     grupo criado digitando o nome no integrante menor e sem principal marcado (o maior vira principal).
+     Reproduz o relatório da família que somava errado. Dados inventados. */
+  if(/[?&]famdemo=2(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
+    var fg2={grupoFamiliarId:"prev_fam_tia_g",grupoFamiliarNome:"Família Bianca&Tiago"};
+    var gr2=function(rent,res){return {periods:[{p:"Periodo",rent:rent,cdi:0.0089,ipca:0.0033,ibov:0.012},{p:"Último Mês",rent:rent,cdi:0.0089,ipca:0.0033,ibov:0.012},{p:"Ano",rent:rent*10,cdi:0.098,ipca:0.041,ibov:0.15},{p:"12m",rent:rent*11,cdi:0.107,ipca:0.046,ibov:0.17},{p:"24m",rent:rent*22,cdi:0.22,ipca:0.09,ibov:0.3},{p:"Início da Carteira",rent:rent*30,cdi:0.3,ipca:0.12,ibov:0.35}],resultado:res,dataIni:"2026-11-01",dataFim:"2026-11-28",aportes:0,retiradas:0,captacao:0,importedAt:Date.now()}};
+    var comuns=[["TESOURO SELIC 2029","Tesouro Selic 2029","tesouro","XP Investimentos"],["CAIXA XP","Saldo em conta","caixa","XP Investimentos"],["HGLG11","CSHG Logística","fii","XP Investimentos"],["XPML11","XP Malls","fii","XP Investimentos"],["BOVA11","iShares Ibovespa","etf","XP Investimentos"],["IVVB11","iShares S&P 500","etf","XP Investimentos"],["KNCR11","Kinea Rendimentos","fii","XP Investimentos"],["CDB XP 110% CDI","CDB XP 110% CDI","cdb","XP Investimentos"]];
+    var monta=function(qtdAtivos,total,seed,proprios){
+      var arr=[],pesos=[],k,soma=0;
+      for(k=0;k<qtdAtivos;k++){pesos.push(1+((k*7+seed)%5));soma+=pesos[k];}
+      var acum=0;
+      for(k=0;k<qtdAtivos;k++){
+        var v=k===qtdAtivos-1?Math.round((total-acum)*100)/100:Math.round(total*pesos[k]/soma*100)/100;acum+=v;
+        var b=k<comuns.length?comuns[k]:[proprios+" "+(k+1),proprios+" Ativo "+(k+1),k%3===0?"lci":k%3===1?"fundo_rf":"acao",k%2?"BTG Pactual":"XP Investimentos"];
+        arr.push({tk:b[0],nm:b[1],tp:b[2],inst:b[3],qtd:1,pm:Math.round(v*0.97*100)/100,pa:v,posR:v,_gClasse:"Renda Fixa",_gRentPct:0.008+(k%4)*0.001,_gRentRs:Math.round(v*0.009*100)/100});
+      }
+      return arr;
+    };
+    famDemo=famDemo.concat([
+      Object.assign({id:"prev_fam_tia",nome:"Tiago Duarte",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"padrao2",txGestao:0.1,pat:184250.40,patGorila:184250.40,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr2(0.0091,1590.2),_ativosImport:monta(23,184250.40,1,"TIAGO")},fg2),
+      Object.assign({id:"prev_fam_bia",nome:"Bianca Lemos",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"padrao2",txGestao:0.1,pat:207318.60,patGorila:207318.60,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr2(0.0104,2270.4),_ativosImport:monta(18,207318.60,3,"BIANCA")},fg2),
+      /* casal num cadastro só (titular + cônjuge), como sai da importação do Relatório Mensal consolidado: sem tipoCli */
+      {id:"prev_casal_cl",nome:"Caio e Luana Prado",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"padrao2",txGestao:0.1,pat:248410.55,patGorila:248410.55,_ativosTs:Date.now()-3*86400000,_gorilaRent:gr2(0.0087,2161.2),_ativosImport:monta(12,248410.55,2,"CAIO"),
+        conjuge:{nome:"Luana Prado",patGorila:131377.2,_gorilaRent:gr2(0.0112,1471.4),_ativosImport:monta(9,131377.2,4,"LUANA")}}
+    ]);
   }
   return {
     cl:[ana,bruno,carla,elena,erika,marcos,paula,allan,erikaL].concat(famDemo),
@@ -45381,7 +45423,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v567</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v568</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -45723,7 +45765,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '567';
+  var SW_VERSION = '568';
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
