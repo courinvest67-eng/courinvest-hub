@@ -246,7 +246,7 @@ var famB = [{ tk: "SELIC", posR: 500, _gClasse: "Renda Fixa", _gRentPct: R([0.01
 var famM = F.somarAtivosIguais(famA.concat(famB));
 var gRF = famM.filter(function (a) { return a._gClasse === "Renda Fixa"; }).reduce(function (t, a) { return t + a._gRentRs.periodo; }, 0);
 eq("v571: ativo em comum mantém o ganho dos dois integrantes", Math.round(gRF * 100) / 100, 14.85);
-eq("versão do familia-core", F.VERSAO, "572");
+eq("versão do familia-core", F.VERSAO, "573");
 /* index.html */
 eq("v571 index.html: sem texto de diferença na Atribuição", !/difere da rent\. da carteira/.test(html) && /atribuicaoContribuicoes\(classesOrdenadas/.test(html), true);
 var swv = (html.match(/var SW_VERSION = '(\d+)'/) || [])[1];

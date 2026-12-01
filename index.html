@@ -283,11 +283,12 @@ document.addEventListener("DOMContentLoaded", function() {
   }, 4000);
 });
 </script>
-<script src="couri-core.js?v=572"></script>
-<script src="portal-core.js?v=572"></script>
-<script src="cotacoes-core.js?v=572"></script>
-<script src="vencimentos-core.js?v=572"></script>
-<script src="familia-core.js?v=572"></script>
+<script>var CV_VERSAO="573";</script>
+<script src="couri-core.js?v=573"></script>
+<script src="portal-core.js?v=573"></script>
+<script src="cotacoes-core.js?v=573"></script>
+<script src="vencimentos-core.js?v=573"></script>
+<script src="familia-core.js?v=573"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -2149,6 +2150,134 @@ const cvEhArquivoProventos=function(f){var n=String((f&&f.name)||f||"");return /
 const cvNomeDoArquivoProventos=function(n){var m=String(n||"").split(/[\\/]/).pop().match(/^proventos_(.+?)(?:_\d{2}-\d{2}-\d{4}.*)?\.(json|txt)$/i);return m?m[1].replace(/-/g," ").trim():""};
 const cvLerArquivoTexto=function(f){return new Promise(function(ok){var r=new FileReader();r.onload=function(){ok(String(r.result||""))};r.onerror=function(){ok("")};r.readAsText(f,"utf-8")})};
 /* ===== v572 PROVENTOS GORILA AUTO END ===== */
+
+/* ===== v573 YIELD RENDA PASSIVA START =====
+   Dividend Yield e Dividend on Cost da renda passiva: só sobre o patrimônio (e o custo) dos ativos
+   que geram essa renda — renda variável no Brasil e no exterior. Não usa o patrimônio total
+   (renda fixa, caixa e equivalentes ficam de fora).
+   Base: Classe do Gorila "Renda Variável" ou "Investimento No Exterior", menos caixa e renda fixa
+   no exterior (ETFs de tesouro/bonds, money market, BOXX, SHY, etc.). FI-Infra entra quando o
+   Gorila os coloca em Renda Variável (no XLSX costumam vir como Sub-Classe FIIs) — o rendimento
+   entra no numerador e o patrimônio entra no denominador.
+   Numerador: proventos recebidos nos 12 meses (janela recebida em opt), sem juros/cupons de renda
+   fixa e sem amortização de RF. Se o provento entra, o ativo (se ainda estiver na carteira) entra na base.
+   Custo: quantidade × preço médio já em R$ (o PM do Gorila vem em reais; não multiplica de novo pelo câmbio). */
+const CV_TP_RV_BR=["fii","acao","etf_br","fundo_infra","fiagro","bdr","fundo_acoes"];
+const CV_TP_RV_EXT=["reit","stock_us","etf_int","etf_eu"];
+const CV_TP_RV=CV_TP_RV_BR.concat(CV_TP_RV_EXT).concat(["ouro","cripto"]);
+const CV_TP_RF_CAIXA=["cdb","lci","lca","lc","cri","cra","tesouro","deb","debi","fundo_rf","fundo_mm","fundo_camb","coe","poupanca","caixa","bond_intl","fundo_mm_intl","prev"];
+const CV_ETF_RF_EXT="SHY,SHV,BIL,SGOV,TFLO,BOXX,GOVT,TLT,IEF,IEI,SPTI,SPTL,SPTS,SCHO,SCHR,SCHZ,BND,BNDX,AGG,LQD,HYG,JNK,SJNK,EMB,VWOB,VCIT,VCSH,VGIT,VGSH,VGLT,BLV,BIV,BSV,MUB,TFI,VTEB,TIP,VTIP,STIP,SCHP,TIPX,TLH,EDV,ZROZ,GBIL,JPST,MINT,NEAR,ICSH,FLOT,FLRN,USFR,PULS,GSY,SCHO,BILX,SGOV,BILS,CLTL,MINT,SHYG,USHY,JAAA,SRLN,BKLN,PGX,PFF,VMBS,MBB,VNQ isnot,BNDW,IAGG,IGOV,BWX,WIP,IBND,LEMB".split(",").filter(function(t){return t&&t.indexOf(" ")<0});
+const CV_ETF_RF_SET={};CV_ETF_RF_EXT.forEach(function(t){CV_ETF_RF_SET[t]=true});
+const cvTkAtivo=function(a){return String((a&&(a.tk||a.ativo||a.symbol))||"").toUpperCase().replace(/\s+/g,"")};
+const cvClasseGorila=function(a){return String((a&&(a._gClasse||a.classe))||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim()};
+const cvSubClasseGorila=function(a){return String((a&&(a._gSubCl||a.subcl))||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim()};
+const cvTpAtivo=function(a){return (typeof tipoAtivoDisplay==="function"?tipoAtivoDisplay(a):null)||(a&&a.tp)||""};
+const cvEhEtfRendaFixaExt=function(a){
+  var tk=cvTkAtivo(a);
+  if(CV_ETF_RF_SET[tk])return true;
+  var nm=String((a&&(a.nm||a.nome||a.tk))||"").toLowerCase();
+  if(/(treasury|t-?bill|t-?bond|tips\b|inflation-protected|money market|ultrashort bond|short treasury|govt bond|government bond|treasury bond|fixed income bond|high.?yield bond|investment.?grade bond|corporate bond)/i.test(nm))return true;
+  return false;
+};
+const cvEhRendaFixaOuCaixa=function(a){
+  if(!a)return false;
+  var tp=cvTpAtivo(a);
+  if(CV_TP_RF_CAIXA.indexOf(tp)>=0)return true;
+  var cl=cvClasseGorila(a);
+  if(cl==="renda fixa"||cl==="moedas"||cl==="moeda")return true;
+  if(cvEhEtfRendaFixaExt(a))return true;
+  return false;
+};
+/* Ativo entra na base do DY/DoC: gera (ou pode gerar) renda passiva de renda variável. */
+const cvEhAtivoBaseRendaPassiva=function(a){
+  if(!a)return false;
+  if(a._liquidado&&!((+a.vA||+a.posR||0)>0))return false;
+  if(cvEhRendaFixaOuCaixa(a))return false;
+  var tp=cvTpAtivo(a);
+  if(CV_TP_RV.indexOf(tp)>=0)return true;
+  var cl=cvClasseGorila(a);
+  if(cl==="renda variavel"||cl==="investimento no exterior")return true;
+  return false;
+};
+const cvAtivoEhExterior=function(a){
+  var tp=cvTpAtivo(a);
+  if(CV_TP_RV_EXT.indexOf(tp)>=0)return true;
+  var cl=cvClasseGorila(a);
+  return cl==="investimento no exterior";
+};
+const cvProventoDeRendaFixa=function(p,porTk){
+  if(!p)return false;
+  var tk=String(p.ativo||p.ticker||"").toUpperCase().replace(/\s+/g,"");
+  if(!tk)return false;
+  if(CV_ETF_RF_SET[tk])return true;
+  if(/^(LFT|LTN|NTN-?B|NTNB|CDB|LCI|LCA)\b/.test(tk))return true;
+  var a=porTk&&(porTk[tk]||porTk[p.ativo]);
+  return !!(a&&cvEhRendaFixaOuCaixa(a));
+};
+const cvValorAtualBRL=function(a){return +((a&&(a.vA||a.posR))||0)||0};
+const cvCustoAquisicaoBRL=function(a,cambioUSD){
+  if(!a)return 0;
+  var q=+a.qtd||0,pm=+a.pm||0,pa=+a.pa||0,p=+(a.posR||a.vA)||0,fx=+cambioUSD||5.5;
+  if(!(q>0&&pm>0))return +a.cT||0;
+  var nativo=q*pm;
+  var tp=cvTpAtivo(a);
+  var ehUSD=tp==="stock_us"||tp==="etf_int"||tp==="etf_eu"||tp==="reit"||tp==="bond_intl"||tp==="fundo_mm_intl"||!!a.ehUSD;
+  if(!ehUSD)return nativo;
+  /* Gorila exporta Preço e Preço Médio já em R$: q×pa fecha com a Posição (R$). Não converter de novo. */
+  if(p>0&&pa>0){
+    var errBRL=Math.abs(q*pa-p)/p,errUSD=Math.abs(q*pa*fx-p)/p;
+    if(errUSD+0.02<errBRL)return nativo*fx;
+  }
+  return nativo;
+};
+/* ativos: lista enrichida ou _ativosImport. opt: {proventos, mesIni, mesFim, cambio} ou vazio (últimos 12 meses até hoje). */
+const cvKpisRendaPassiva=function(c,ativos,opt){
+  opt=opt||{};
+  var vazio={recebido:0,recebidoBR:0,recebidoEXT:0,recebidoUSD:0,pat:0,patBR:0,patEXT:0,custo:0,custoBR:0,custoEXT:0,dy:0,dyBR:0,dyEXT:0,doc:0,docBR:0,docEXT:0,nAtivos:0,nAtivosBR:0,nAtivosEXT:0,nProv:0,nProvRF:0,meses:0};
+  var listaAt=(ativos&&ativos.length?ativos:(c&&c._ativosImport)||[]).filter(function(a){return !a._liquidado||cvValorAtualBRL(a)>0});
+  var base=listaAt.filter(cvEhAtivoBaseRendaPassiva);
+  var porTk={};
+  listaAt.forEach(function(a){var k=cvTkAtivo(a);if(k)porTk[k]=a});
+  var fx=(opt.cambio!=null?opt.cambio:5.5);
+  base.forEach(function(a){
+    var v=cvValorAtualBRL(a),custo=cvCustoAquisicaoBRL(a,fx),ext=cvAtivoEhExterior(a);
+    vazio.pat+=v;vazio.custo+=custo;vazio.nAtivos++;
+    if(ext){vazio.patEXT+=v;vazio.custoEXT+=custo;vazio.nAtivosEXT++}
+    else{vazio.patBR+=v;vazio.custoBR+=custo;vazio.nAtivosBR++}
+  });
+  var provs=opt.proventos;
+  if(!provs){
+    var lista=listaProventos(c||{});
+    if(opt.mesIni&&opt.mesFim){
+      provs=lista.filter(function(p){var m=(p.dataPagamento||"").slice(0,7);return m>=opt.mesIni&&m<=opt.mesFim});
+    }else{
+      var hoje=opt.hoje||new Date();
+      var ini=new Date(hoje.getFullYear()-1,hoje.getMonth(),hoje.getDate());
+      provs=lista.filter(function(p){var d=new Date(p.dataPagamento);return !isNaN(d.getTime())&&d>=ini&&d<=hoje});
+    }
+  }
+  var mesesSet={};
+  provs.forEach(function(p){
+    if(cvProventoDeRendaFixa(p,porTk)){vazio.nProvRF++;return}
+    var v=proventoEmBRL(p);if(!(v>0))return;
+    vazio.recebido+=v;vazio.nProv++;
+    if(p.dataPagamento)mesesSet[p.dataPagamento.slice(0,7)]=true;
+    if(typeof proventoEhExterior==="function"?proventoEhExterior(p):!!(p.moeda==="USD"||(p.valorOriginal&&p.quantidade))){
+      vazio.recebidoEXT+=v;vazio.recebidoUSD+=(typeof proventoEmUSD==="function"?proventoEmUSD(p):0);
+    }else vazio.recebidoBR+=v;
+  });
+  vazio.meses=Object.keys(mesesSet).length;
+  var pct=function(n,d){return d>0?(n/d)*100:0};
+  vazio.dy=pct(vazio.recebido,vazio.pat);
+  vazio.dyBR=pct(vazio.recebidoBR,vazio.patBR);
+  vazio.dyEXT=pct(vazio.recebidoEXT,vazio.patEXT);
+  vazio.doc=pct(vazio.recebido,vazio.custo);
+  vazio.docBR=pct(vazio.recebidoBR,vazio.custoBR);
+  vazio.docEXT=pct(vazio.recebidoEXT,vazio.custoEXT);
+  return vazio;
+};
+const cvFmtPct=function(v){return (v||0).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})+"%"};
+/* ===== v573 YIELD RENDA PASSIVA END ===== */
 
 /* === FEE BASE: patrimônio que entra no cálculo da taxa de gestão ===
    Aplica todas as exclusões configuradas em c.particularidades.fee.
@@ -14329,9 +14458,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var fv=cvClienteRelatorio(c);if(!fv)return false;
     /* v571: garante o familia-core.js desta versão antes de montar a família (um arquivo velho em
        cache do navegador junto com o index.html novo somava os ativos da família errado) */
-    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="572")&&!_recarregou&&typeof document!=="undefined"){
+    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="573")&&!_recarregou&&typeof document!=="undefined"){
       sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
-      var _sc=document.createElement("script");_sc.src="familia-core.js?v=572&t="+Date.now();
+      var _sc=document.createElement("script");_sc.src="familia-core.js?v=573&t="+Date.now();
       _sc.onload=_sc.onerror=function(){gerarRelFamilia(tipo,true);};
       document.head.appendChild(_sc);return true;
     }
@@ -16036,12 +16165,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       var mesesEXT=Object.keys(mesesEXTSet).length;
 
       
-      var TP_RV_TODOS_REL=["fii","acao","etf_br","fundo_infra","fiagro","bdr","reit","stock_us","etf_int","etf_eu"];
-      var ativosRVRel=enr.filter(function(a){return TP_RV_TODOS_REL.indexOf(a.tp)>=0});
-      var patRVRel=ativosRVRel.reduce(function(s,a){return s+(+a.vA||0)},0);
-      var invRVRel=ativosRVRel.reduce(function(s,a){return s+(+a.cT||0)},0);
-      var dyRel=patRVRel>0?(totalAnualGeral/patRVRel*100):0;
-      var docRel=invRVRel>0?(totalAnualGeral/invRVRel*100):0;
+      /* v573: DY/DoC só sobre renda variável (BR + exterior), sem caixa nem renda fixa. */
+      var yldRel=cvKpisRendaPassiva(c,enr,{proventos:provs12mRel,cambio:(typeof usdRateGlobal==="number"&&usdRateGlobal)||5.5});
+      var dyRel=yldRel.dy,docRel=yldRel.doc;
 
       if(provs12mRel.length>0){
         /* === Calcula meses únicos com proventos pra média correta === */
@@ -16069,13 +16195,15 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
           +'</div>';
         body+='<div style="background:linear-gradient(145deg,#f0f9ff,#e0f2fe);border:1px solid rgba(56,189,248,0.4);border-radius:12px;padding:14px">'
           +'<div style="font-size:9px;color:#38BDF8;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px">📊 Dividend Yield</div>'
-          +'<div style="font-size:18px;font-weight:800;color:#38BDF8;font-family:\'JetBrains Mono\',monospace">'+dyRel.toFixed(2)+'%</div>'
-          +'<div style="font-size:9px;color:#8B94A7;margin-top:4px">recebido / patrimônio</div>'
+          +'<div style="font-size:18px;font-weight:800;color:#38BDF8;font-family:\'JetBrains Mono\',monospace">'+cvFmtPct(dyRel)+'</div>'
+          +'<div style="font-size:9px;color:#8B94A7;margin-top:4px">recebido / patrimônio em renda variável</div>'
+          +((yldRel.patBR>0||yldRel.patEXT>0)?'<div style="font-size:9px;color:#6B7489;margin-top:3px">Brasil '+cvFmtPct(yldRel.dyBR)+' · Exterior '+cvFmtPct(yldRel.dyEXT)+'</div>':'')
           +'</div>';
         body+='<div style="background:linear-gradient(145deg,#faf5ff,#f3e8ff);border:1px solid rgba(167,139,250,0.4);border-radius:12px;padding:14px">'
           +'<div style="font-size:9px;color:#A78BFA;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px">📈 Dividend on Cost</div>'
-          +'<div style="font-size:18px;font-weight:800;color:#A78BFA;font-family:\'JetBrains Mono\',monospace">'+docRel.toFixed(2)+'%</div>'
-          +'<div style="font-size:9px;color:#8B94A7;margin-top:4px">recebido / investido</div>'
+          +'<div style="font-size:18px;font-weight:800;color:#A78BFA;font-family:\'JetBrains Mono\',monospace">'+cvFmtPct(docRel)+'</div>'
+          +'<div style="font-size:9px;color:#8B94A7;margin-top:4px">recebido / custo de aquisição em renda variável</div>'
+          +((yldRel.custoBR>0||yldRel.custoEXT>0)?'<div style="font-size:9px;color:#6B7489;margin-top:3px">Brasil '+cvFmtPct(yldRel.docBR)+' · Exterior '+cvFmtPct(yldRel.docEXT)+'</div>':'')
           +'</div>';
         body+='</div>';
 
@@ -16148,7 +16276,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         body+='</div>'; 
 
         
-        body+='<div class="nota-inline" style="margin-top:12px"><strong>📊 Dados reais:</strong> valores baseados em '+provs12mRel.length+' pagamento'+(provs12mRel.length>1?"s":"")+' de proventos efetivamente recebidos nos últimos 12 meses. <strong>DY</strong> = Recebido / Patrimônio atual. <strong>DoC (Dividend on Cost)</strong> = Recebido / Custo de aquisição — útil pra ver o yield real sobre o que foi investido.</div>';
+        body+='<div class="nota-inline" style="margin-top:12px"><strong>📊 Dados reais:</strong> valores baseados em '+yldRel.nProv+' pagamento'+(yldRel.nProv!==1?"s":"")+' de proventos de renda variável recebidos nos últimos 12 meses. <strong>DY</strong> = Recebido / Patrimônio em renda variável (ações, FIIs, FI-Infra, REITs e ETFs de ações, no Brasil e no exterior — sem caixa nem renda fixa). <strong>DoC (Dividend on Cost)</strong> = Recebido / Custo de aquisição desses mesmos ativos.</div>';
       }else{
         body+='<div class="empty">Nenhum provento recebido nos últimos 12 meses.</div>';
       }
@@ -21435,42 +21563,26 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                  - Em EUR/GBP: mostra "—" (não suportado ainda)
                  Outras sub-abas: KPIs originais (Patrimônio Atual, Investido, Ganho/Perda, Rentab. Total) */
               if(cTab==="prov"){
-                var TP_RV_BR=["fii","acao","etf_br","fundo_infra","fiagro","bdr"];
-                var TP_RV_EXT=["reit","stock_us","etf_int","etf_eu"];
-                var TP_RV_TODOS=TP_RV_BR.concat(TP_RV_EXT);
-                
-                var kpisProv=kpisProventos(c);
-                var receb12mBRL=kpisProv.total12m||0;
-                var receb12mUSD=kpisProv.totalUSD12m||0;
-                
                 var cambioUSD=(cambio&&cambio.USD)||5.50;
+                var yld=cvKpisRendaPassiva(c,enr,{cambio:cambioUSD});
 
                 if(moeda==="BRL"){
-                  /* TODOS os ativos de RV (BR + Exterior, valores já em BRL no enr) */
-                  var ativosRV=enr.filter(function(a){return TP_RV_TODOS.indexOf(a.tp)>=0});
-                  var patRV=ativosRV.reduce(function(s,a){return s+(+a.vA||0)},0);
-                  var invRV=ativosRV.reduce(function(s,a){return s+(+a.cT||0)},0);
-                  var dy=patRV>0?(receb12mBRL/patRV)*100:0;
-                  var doc=invRV>0?(receb12mBRL/invRV)*100:0;
                   return [
-                    {l:"PATRIMÔNIO RV",v:fmF(patRV),c:T.gold,sub:ativosRV.length+" ativos · BR + Ext"},
-                    {l:"INVESTIDO RV",v:fmF(invRV),c:T.t2,sub:"custo de aquisição"},
-                    {l:"DY (12M)",v:dy.toFixed(2)+"%",c:T.cyan,sub:"recebido / patrimônio atual"},
-                    {l:"DoC (12M)",v:doc.toFixed(2)+"%",c:T.green,sub:"recebido / investido"}
+                    {l:"PATRIMÔNIO RV",v:fmF(yld.pat),c:T.gold,sub:yld.nAtivos+" ativos · renda variável"},
+                    {l:"INVESTIDO RV",v:fmF(yld.custo),c:T.t2,sub:"custo de aquisição"},
+                    {l:"DY (12M)",v:cvFmtPct(yld.dy),c:T.cyan,sub:"recebido / patrimônio em renda variável"+(yld.patBR>0||yld.patEXT>0?" · BR "+cvFmtPct(yld.dyBR)+" · Ext "+cvFmtPct(yld.dyEXT):"")},
+                    {l:"DoC (12M)",v:cvFmtPct(yld.doc),c:T.green,sub:"recebido / custo em renda variável"+(yld.custoBR>0||yld.custoEXT>0?" · BR "+cvFmtPct(yld.docBR)+" · Ext "+cvFmtPct(yld.docEXT):"")}
                   ];
                 }else if(moeda==="USD"){
-                  /* Só RV Exterior. vA e cT estão em BRL no enr (cliente BR), divide por câmbio. */
-                  var ativosRVExt=enr.filter(function(a){return TP_RV_EXT.indexOf(a.tp)>=0});
-                  var patRVUSD=ativosRVExt.reduce(function(s,a){return s+(+a.vA||0)},0)/cambioUSD;
-                  var invRVUSD=ativosRVExt.reduce(function(s,a){return s+(+a.cT||0)},0)/cambioUSD;
-                  var dyUSD=patRVUSD>0?(receb12mUSD/patRVUSD)*100:0;
-                  var docUSD=invRVUSD>0?(receb12mUSD/invRVUSD)*100:0;
-                  var fmtUSD=function(v){return "US$ "+v.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,",")};
+                  var patRVUSD=yld.patEXT/cambioUSD,invRVUSD=yld.custoEXT/cambioUSD;
+                  var dyUSD=patRVUSD>0?(yld.recebidoUSD/patRVUSD)*100:0;
+                  var docUSD=invRVUSD>0?(yld.recebidoUSD/invRVUSD)*100:0;
+                  var fmtUSD=function(v){return "US$ "+v.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})};
                   return [
-                    {l:"PATRIMÔNIO RV (USD)",v:fmtUSD(patRVUSD),c:T.purple,sub:ativosRVExt.length+" ativos exterior"},
+                    {l:"PATRIMÔNIO RV (USD)",v:fmtUSD(patRVUSD),c:T.purple,sub:yld.nAtivosEXT+" ativos exterior"},
                     {l:"INVESTIDO RV (USD)",v:fmtUSD(invRVUSD),c:T.t2,sub:"custo em US$"},
-                    {l:"DY (12M)",v:dyUSD.toFixed(2)+"%",c:T.cyan,sub:"recebido USD / patrimônio USD"},
-                    {l:"DoC (12M)",v:docUSD.toFixed(2)+"%",c:T.green,sub:"recebido USD / investido USD"}
+                    {l:"DY (12M)",v:cvFmtPct(dyUSD),c:T.cyan,sub:"recebido / patrimônio em renda variável (exterior)"},
+                    {l:"DoC (12M)",v:cvFmtPct(docUSD),c:T.green,sub:"recebido / custo em renda variável (exterior)"}
                   ];
                 }else{
                   
@@ -45712,7 +45824,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v571</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"573")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -46054,7 +46166,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '572';
+  var SW_VERSION = '573'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
