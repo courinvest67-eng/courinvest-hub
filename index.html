@@ -1881,7 +1881,57 @@ const kpisProventos=function(c){
 /* === FEE BASE: patrimônio que entra no cálculo da taxa de gestão ===
    Aplica todas as exclusões configuradas em c.particularidades.fee.
    Retorna {patTotal, exclReserva, exclHolding, exclPrev, valorFixo, base, fee, taxa}. */
+/* v567: FAMÍLIA = UM CLIENTE NA TAXA. As faixas da tabela valem para o patrimônio SOMADO da família (base de cada
+   integrante, já com as exclusões dele, somadas). O modelo de cobrança (tabela, taxa, híbrido…) é o do integrante
+   principal (marcado em Grupo Familiar, ou o de maior patrimônio). Para a cobrança continuar por cadastro, a taxa da
+   família é rateada entre os integrantes com Gestão de Patrimônio, proporcional à base de cada um (centavos exatos,
+   a sobra vai para o maior). Só uso interno: nada disso vai para o cliente (relatório, e-mail, Painel). */
+function cvMembrosFeeFamilia(c){
+  if(!c||!c.grupoFamiliarId||!window.FamiliaCore)return null;
+  var lista=window._cvTodosClientes||((window._courinvestData||{}).cl)||[];
+  var ms=window.FamiliaCore.membrosAtivos(c,lista).filter(window.FamiliaCore.temGP);
+  return ms.length>=2?ms:null;
+}
+var _cvFeeFamCache={lista:null,porGid:{}};
+function cvFeeFamilia(c){
+  var ms=cvMembrosFeeFamilia(c);if(!ms)return null;
+  var lista=window._cvTodosClientes||null;
+  if(_cvFeeFamCache.lista!==lista||!lista){_cvFeeFamCache={lista:lista,porGid:{}};}
+  var gid=c.grupoFamiliarId;
+  if(lista&&_cvFeeFamCache.porGid[gid])return _cvFeeFamCache.porGid[gid];
+  var indiv=ms.map(function(m){return feeBaseIndividual(m)});
+  var bases=indiv.map(function(r){return r.base||0});
+  var baseFam=bases.reduce(function(s,b){return s+b},0);
+  var P=window.FamiliaCore.principal(ms);
+  var rFam=feeBaseIndividual(P,baseFam);
+  /* Taxa "fixa" que na verdade é um degrau da tabela (0,15 / 0,10 gravados pela importação pelo patrimônio INDIVIDUAL):
+     na família vale o degrau do patrimônio SOMADO. Taxa digitada à mão (outro valor) é respeitada. */
+  if(rFam.modoFee==="fixo"){
+    var txP=typeof P.txGestao==="number"?P.txGestao:null;
+    var ehDegrau=txP==null||[0.8,0.083,0.15,0.1,0.175,0.125].some(function(x){return Math.abs(txP-x)<1e-9});
+    if(ehDegrau){var txF=taxaTabelaCliente(P,baseFam)||0;rFam=Object.assign({},rFam,{taxa:txF,fee:baseFam*txF/100,modoFee:"tabela_familia"});}
+  }
+  var partes=window.FamiliaCore.ratear(rFam.fee||0,bases);
+  var somaInd=indiv.reduce(function(s,r){return s+(r.fee||0)},0);
+  var res={gid:gid,nome:window.FamiliaCore.nomeFamilia(ms),principalId:P.id,principalNome:P.nome,baseFam:baseFam,feeFam:rFam.fee||0,taxaFam:rFam.taxa||0,modoFee:rFam.modoFee,feeSeparado:somaInd,
+    patFam:indiv.reduce(function(s,r){return s+(r.patTotal||0)},0),
+    membros:ms.map(function(m,i){return{id:m.id,nome:m.nome,base:bases[i],pct:partes[i].pct,fee:partes[i].valor,feeSeparado:indiv[i].fee||0,ind:indiv[i]}})};
+  if(lista)_cvFeeFamCache.porGid[gid]=res;
+  return res;
+}
 const feeBaseDoCliente=function(c){
+  if(c&&c.grupoFamiliarId&&window.FamiliaCore){
+    var ff=cvFeeFamilia(c);
+    if(ff){
+      if(c._familiaVirtual)return Object.assign({},feeBaseIndividual(window.FamiliaCore.principal(cvMembrosFeeFamilia(c)),ff.baseFam),{patTotal:ff.patFam,base:ff.baseFam,fee:ff.feeFam,taxa:ff.taxaFam,familia:ff});
+      var mm=ff.membros.find(function(x){return x.id===c.id});
+      if(mm)return Object.assign({},mm.ind,{fee:mm.fee,taxa:ff.taxaFam,modoFee:ff.modoFee,familia:ff,feeSeparado:mm.feeSeparado});
+    }
+  }
+  return feeBaseIndividual(c);
+};
+/* baseOverride (v567): calcula a taxa do modelo deste cliente sobre uma base dada (a base somada da família). */
+const feeBaseIndividual=function(c,baseOverride){
   var patTotal=c.patGorila||c.pat||0;
   if(patTotal===0&&c._ativosImport&&c._ativosImport.length>0){
     patTotal=c._ativosImport.reduce(function(s,at){return s+(+at.posR||+at.qtd*+at.pa||0)},0);
@@ -1904,6 +1954,7 @@ const feeBaseDoCliente=function(c){
   var exclInst=(part.excluiInsts&&part.excluiInsts.length)?valorAtivosPorInst(c,part.excluiInsts):0;
   var valorFixo=+(part.valorFixoDeduzir||0)||0;
   var base=Math.max(0,patTotal-exclReserva-exclHolding-exclPrev-exclRF-exclCaixa-exclCripto-exclInst-valorFixo);
+  if(typeof baseOverride==="number")base=baseOverride;
   var taxa=0,fee=0,modoFee="fixo";
   /* v556: HÍBRIDO automático = fee fixo (c.feeFixo) até o limite do cliente (c.txRegressivaThreshold, padrão R$ 200 mil);
      ao atingir, SEMPRE a tabela txGestaoRegressiva (0,15% a.m. até R$ 1 mi, 0,10% acima), sem depender de c.txRegressiva nem de c.txGestao.
@@ -2154,8 +2205,24 @@ const cvFmtDM=function(iso){if(!iso)return "";var p=String(iso).slice(0,10).spli
 const cvFmtDMA=function(iso){if(!iso)return "";var p=String(iso).slice(0,10).split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0].slice(2):iso;};
 /* v561: documento que o cliente pode ler. Só totais, alocação e a sugestão.
    Sem descrição de extrato, sem CPF, sem fee e sem dados de outro cliente. */
+/* v567: cliente virtual da família (soma de todos os integrantes) — relatório mensal único e Painel do Cliente da família.
+   Nunca é gravado. Devolve null se o cliente não estiver numa família com 2+ integrantes ativos. */
+function cvClienteFamilia(c){
+  if(!c||!window.FamiliaCore||c._familiaVirtual)return null;
+  var lista=window._cvTodosClientes||((window._courinvestData||{}).cl)||[];
+  return window.FamiliaCore.montarClienteFamilia(c,lista);
+}
 function cvProjetarPortal(c){
   if(!window.PortalCore||!c)return null;
+  /* v567: integrante de família vê o painel da FAMÍLIA (patrimônio somado), com o acesso/e-mail/controle financeiro dele */
+  var _fam=cvClienteFamilia(c);
+  if(_fam){
+    var _famInfo=_fam._familia;
+    c=Object.assign({},_fam,{id:c.id,emailAcesso:c.emailAcesso,acessoClienteAtivo:c.acessoClienteAtivo,emailAcessoAnterior:c.emailAcessoAnterior,controleFinanceiro:c.controleFinanceiro});
+    var _docF=window.PortalCore.projetarPortal(c,{patrimonioTotal:cvPatCli(c),rent:cvRendMesCli(c),dadosAte:cvDadosAte(c),atualizadoEm:new Date().toISOString()});
+    if(_docF)_docF.familia={nome:String(_famInfo.nome||"Família").slice(0,80),integrantes:_famInfo.membros.map(function(m){return{nome:String(m.nome||"").split(" ")[0].slice(0,40),total:Math.round((m.pat||0)*100)/100,pct:Math.round((m.pct||0)*1000)/10}})};
+    return cvAnexarPosicoesVivas(_docF,c);
+  }
   var doc=window.PortalCore.projetarPortal(c,{
     patrimonioTotal:cvPatCli(c),
     rent:cvRendMesCli(c),
@@ -3959,12 +4026,16 @@ function Dash({data:d,onSel:os,goTo}){
   const ehPeriodoRelatorio=diasNoMes<=3;
 
   /* Clientes com GP que têm dados para gerar relatório */
-  const clRelatorio=(d.cl||[]).filter(function(c){
-    var ativo=c.status!=="encerrado"&&c.status!=="inativo";
-    var temGP=c.sv&&c.sv.includes("patrimonio");
-    var temFin=c.sv&&c.sv.includes("planejamento");
-    return ativo&&(temGP||temFin);
-  });
+  const clRelatorio=(function(){
+    var base=(d.cl||[]).filter(function(c){
+      var ativo=c.status!=="encerrado"&&c.status!=="inativo";
+      var temGP=c.sv&&c.sv.includes("patrimonio");
+      var temFin=c.sv&&c.sv.includes("planejamento");
+      return ativo&&(temGP||temFin);
+    });
+    /* v567: família = UM relatório (cliente virtual com o patrimônio somado); integrantes não recebem relatório separado */
+    return window.FamiliaCore?window.FamiliaCore.colapsarParaRelatorio(base,d.cl):base;
+  })();
 
   const MES_NOMES=["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
   /* Mês de referência = mês anterior */
@@ -11646,7 +11717,7 @@ function PainelCliente(props){
   var calc=PC&&mes?PC.calcularAporte(mes,doc.reservaMinima||0):null;
   var tops=PC&&mes?PC.topCategorias(mes.categorias||[],5):{top:[],outras:null};
   var mesesKeys=Object.keys(doc.meses||{}).sort();
-  var primeiro=String(doc.nome||"Cliente").split(" ")[0];
+  var primeiro=doc.familia&&doc.familia.nome?String(doc.familia.nome):String(doc.nome||"Cliente").split(" ")[0];
   var quando=doc.atualizadoEm?new Date(doc.atualizadoEm):null;
   var quandoTxt=quando&&!isNaN(quando.getTime())?quando.toLocaleDateString("pt-BR"):"";
   var coresCat=["#0F766E","#0369A1","#B45309","#7C3AED","#BE123C","#4B5563"];
@@ -11695,13 +11766,21 @@ function PainelCliente(props){
         </div>
 
         <div className="cv-sobe" style={Object.assign({},card,{marginBottom:12,background:"linear-gradient(160deg,#fff,#F0FDFA)"})}>
-          <div style={{fontSize:12,fontWeight:700,color:"#0F766E",letterSpacing:.3}}>Patrimônio</div>
+          <div style={{fontSize:12,fontWeight:700,color:"#0F766E",letterSpacing:.3}}>{doc.familia?"Patrimônio da "+doc.familia.nome:"Patrimônio"}</div>
           <div style={{fontSize:largo?42:34,fontWeight:800,letterSpacing:-.5,marginTop:4,fontFamily:"'JetBrains Mono',monospace"}}>{money(vivoPortal?vivoPortal.total:(pat.total||0))}</div>
           <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:8}}>
             {pat.rentMesPct!=null?<span style={{padding:"4px 10px",borderRadius:999,background:pat.rentMesPct>=0?"#ECFDF5":"#FEF2F2",color:pat.rentMesPct>=0?"#15803D":"#B91C1C",fontWeight:800,fontSize:13}}>{pat.rentMesPct>=0?"+":""}{String(pat.rentMesPct).replace(".",",")}% no mês</span>:<span style={{fontSize:13,color:"#6B7280"}}>Variação do mês ainda não publicada.</span>}
             <span style={{fontSize:12,color:"#6B7280"}}>{pat.dadosAte?"Carteira até "+pat.dadosAte.split("-").reverse().join("/"):""}</span>
           </div>
           <CvLinhaVivo vivo={vivoPortal} money={money} dadosAte={pat.dadosAte}/>
+          {/* v567: painel da família — a parte de cada integrante */}
+          {doc.familia&&doc.familia.integrantes&&doc.familia.integrantes.length>1&&<div id="cv-painel-familia" style={{marginTop:12,paddingTop:10,borderTop:"1px solid #CCFBF1",display:"flex",flexDirection:"column",gap:6}}>
+            {doc.familia.integrantes.map(function(m,i){return <div key={i} style={{display:"flex",alignItems:"center",gap:10,fontSize:13}}>
+              <span style={{flex:"0 0 auto",minWidth:90,fontWeight:700,color:"#134E4A"}}>{m.nome}</span>
+              <span style={{flex:1,height:6,borderRadius:3,background:"#E6F4F1",overflow:"hidden"}}><span style={{display:"block",height:"100%",width:Math.max(2,Math.min(100,m.pct||0))+"%",background:"#14B8A6"}}/></span>
+              <span style={{fontFamily:"'JetBrains Mono',monospace",fontWeight:700,whiteSpace:"nowrap"}}>{money(m.total||0)}</span>
+            </div>})}
+          </div>}
         </div>
         {vivoPortal&&vivoPortal.cotaveis>0&&<div className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}><CvCarteiraAoVivo vivo={vivoPortal} money={money} largo={largo}/></div>}
 
@@ -11923,7 +12002,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     window.addEventListener("resize",onResize);
     return function(){window.removeEventListener("resize",onResize)};
   },[]);
-  const c=d.cl.find(x=>x.id===cl.id)||cl;
+  /* v567: o cliente virtual da família (relatório único) não é trocado pelo cadastro do integrante principal */
+  const c=(cl&&cl._familiaVirtual&&headlessTipoRelatorio)?cl:(d.cl.find(x=>x.id===cl.id)||cl);
   const its=d.it.filter(i=>i.cid===cl.id).sort((a,b)=>b.data.localeCompare(a.data));
   /* === DETECÇÃO DE SERVIÇOS DO CLIENTE ===
      - isPat: tem Gestão de Patrimônio cadastrada
@@ -13799,7 +13879,15 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
   /* Wrapper: busca a rentabilidade real dos ativos USD antes de gerar o relatório mensal —
      usado pelos 3 botões/fluxos de geração (câmbio já fixado, câmbio buscado, fallback) pra
      não duplicar essa lógica em cada um. */
+  /* v567: integrante de família gera o relatório da família (um só, patrimônio somado) */
+  var gerarRelFamilia=function(tipo){
+    var fv=cvClienteFamilia(c);if(!fv)return false;
+    sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório da "+fv.nome+"…</body></html>");
+    gerarRelatorioHtmlHeadless(fv,d,tipo).then(function(h){if(h)sReportHtml(h);else{sReportHtml(null);alert("Não consegui gerar o relatório da família. Tente de novo.");}});
+    return true;
+  };
   var gerarRelMensal=function(taxaCambio){
+    if(!c._familiaVirtual&&gerarRelFamilia("mensal"))return;
     buscarRentAtivosUSD().then(function(mapaRentUSD){
       try{sReportHtml(gerarRelatorio("mensal",d,taxaCambio,mapaRentUSD))}
       catch(e){alert("Erro ao gerar relatório:\n"+e.message)}
@@ -14277,7 +14365,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
          secAtiva("resumoExec")) porque essas seções seguintes usam essas variáveis mesmo se
          o Resumo Executivo estiver desativado nas configurações do relatório. */
       var _ehCasalRel=(c.tipoCli==="casal"||c.tipoCli==="familia")&&c.conjuge;
-      var _saudacao=_ehCasalRel?"casal":c.nome.split(" ")[0];
+      var _saudacao=c._familiaVirtual?c.nome:(_ehCasalRel?"casal":c.nome.split(" ")[0]);
       var _rentParaNarrativa=rentPeriodo,_vsCdiParaNarrativa=vsC;
       /* _ganhoPeriodoAutoritativo: valor de "Ganho do Período" em R$ que deve ficar IGUAL em todo
          o relatório. Antes o KPI "Ganho do Período" (Resumo Executivo) e a linha TOTAL CARTEIRA
@@ -14373,6 +14461,22 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       }
 
       /* ===== KPIs — ajustados ao período ===== */
+      /* v567: relatório da família — patrimônio por integrante (o resto do relatório é a carteira somada) */
+      if(c._familiaVirtual&&c._familia&&c._familia.membros&&c._familia.membros.length>1){
+        var _fm=c._familia.membros.slice().sort(function(a,b){return (b.pat||0)-(a.pat||0)});
+        var _ftot=_fm.reduce(function(s,m){return s+(m.pat||0)},0);
+        body+='<!-- PAGE_BREAK -->';
+        body+=secTitle('👨‍👩‍👧','Patrimônio por Integrante');
+        body+='<p class="cv-lead">A '+c._familia.nome+' é acompanhada como uma carteira única. Este relatório soma as carteiras de todos os integrantes; abaixo, a parte de cada um.</p>';
+        body+='<table style="width:100%;border-collapse:collapse;font-size:11px;margin:8px 0 6px"><thead><tr style="text-align:left;color:#6B7489;font-size:9px;letter-spacing:1px;text-transform:uppercase"><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35)">Integrante</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Patrimônio</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">% da família</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Rent. no mês</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Dados até</th></tr></thead><tbody>';
+        _fm.forEach(function(m){
+          var _rm=typeof m.rentMes==="number"?((m.rentMes>=0?"+":"")+(m.rentMes*100).toFixed(2).replace(".",",")+"%"):"—";
+          var _dt=m.dataFim?String(m.dataFim).slice(0,10).split("-").reverse().join("/"):"—";
+          body+='<tr><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);font-weight:700;color:#0A1628">'+m.nome+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;font-family:JetBrains Mono,monospace">'+fmF(m.pat||0)+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right">'+(_ftot>0?((m.pat||0)/_ftot*100).toFixed(1).replace(".",","):"0")+'%</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:'+((m.rentMes||0)>=0?'#0F9D58':'#D14343')+'">'+_rm+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:#6B7489">'+_dt+'</td></tr>';
+        });
+        body+='<tr><td style="padding:10px;font-weight:900;color:#0A1628">Total da família</td><td style="padding:10px;text-align:right;font-weight:900;font-family:JetBrains Mono,monospace;color:#B8860B">'+fmF(_ftot)+'</td><td style="padding:10px;text-align:right;font-weight:700">100%</td><td></td><td></td></tr></tbody></table>';
+        body+='<div style="font-size:10px;color:#6B7489;margin-top:6px">A rentabilidade da família é a média dos integrantes ponderada pelo patrimônio.</div>';
+      }
       if(secAtiva("resumoExec")){
       /* Quebra de página antes do Resumo Executivo: sem isso, essa seção fica "colada" logo
          depois do Resumo do Mercado Financeiro (que não tem tamanho fixo — varia mês a mês
@@ -16072,7 +16176,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
           body+="<div style=\"background:linear-gradient(135deg,rgba(212,163,40,0.06),rgba(212,163,40,0.02));border:1px solid rgba(212,163,40,0.25);border-radius:14px;padding:28px 32px;margin:14px 0\">";
           body+="<div class=\"kpi-grid\" style=\"margin-bottom:24px\">";
           body+="<div class=\"kpi\"><div class=\"kpi-label\">Patrimônio RV+Exterior</div><div class=\"kpi-value gold\">"+fmF(_patRV2)+"</div><div class=\"kpi-sub\">base de cálculo</div></div>";
-          body+="<div class=\"kpi\"><div class=\"kpi-label\">Taxa de Gestão</div><div class=\"kpi-value\">"+(c.txGestao||0).toFixed(3)+"%</div><div class=\"kpi-sub\">ao mês</div></div>";
+          body+="<div class=\"kpi\"><div class=\"kpi-label\">Taxa de Gestão</div><div class=\"kpi-value\">"+((_feeCalc.familia?_feeCalc.taxa:c.txGestao)||0).toFixed(3)+"%</div><div class=\"kpi-sub\">ao mês</div></div>";
           body+="<div class=\"kpi\"><div class=\"kpi-label\">Valor a Pagar</div><div class=\"kpi-value green\">"+fmF(_taxa2)+"</div><div class=\"kpi-sub\">"+mes+"/"+ano+"</div></div>";
           body+="</div>";
           body+="<div style=\"border-top:1px solid rgba(212,163,40,0.2);padding-top:20px\">";
@@ -16893,11 +16997,11 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         +'</div>'
         +'<div class="cv-cover-bottom">'
         +'<div class="cv-cover-cliente">'
-        +'<div class="cv-cover-cli-label">'+(ehMultiplo?"TITULAR DO CONTRATO":"CLIENTE")+'</div>'
+        +'<div class="cv-cover-cli-label">'+(c._familiaVirtual?"CLIENTE":(ehMultiplo?"TITULAR DO CONTRATO":"CLIENTE"))+'</div>'
         +'<div class="cv-cover-cli-name">'+c.nome+'</div>'
         +(ehMultiplo
           ?'<div class="cv-cover-integrantes">'
-            +'<div class="cv-cover-int-label">'+tipoIcon+' '+tipoLabel.toUpperCase()+' · '+(1+integrantes.length)+' INTEGRANTES</div>'
+            +'<div class="cv-cover-int-label">'+tipoIcon+' '+tipoLabel.toUpperCase()+' · '+((c._familiaVirtual?0:1)+integrantes.length)+' INTEGRANTES</div>'
             +'<div class="cv-cover-int-list">'
             +integrantes.map(function(it){
               var papelIc={"cônjuge":"💍","filho(a)":"👶","pai/mãe":"👴","dependente":"👤"}[it.papel||"dependente"]||"👤";
@@ -19317,7 +19421,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
   var receitaExtras=(function(){
     var moedaFee=c.feeMoeda||moedaCli(c).code||"BRL";
     var soGF=c.sv.includes("planejamento")&&!c.sv.includes("patrimonio");
+    var _ffam=c.sv.includes("patrimonio")?cvFeeFamilia(c):null,_fmb=_ffam?_ffam.membros.find(function(x){return x.id===c.id}):null;
     return <div style={{marginTop:6,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}>
+      {_ffam&&_fmb&&<div id="cv-fee-familia-kpi" role="button" tabIndex={0} onClick={function(){sTab("familiar")}} style={{fontSize:10,color:T.gold,textAlign:"center",lineHeight:1.4,cursor:"pointer"}} title="Taxa calculada sobre o patrimônio somado da família e rateada pela base de cada integrante — só uso interno">👨‍👩‍👧 parte da {_ffam.nome}: {(_fmb.pct*100).toFixed(1).replace(".",",")}% de {fmF(_ffam.feeFam)} ({_ffam.taxaFam.toFixed(3).replace(".",",")}% a.m. sobre {fmF(_ffam.baseFam)}) →</div>}
       {soGF&&moedaFee!=="BRL"&&<div style={{fontSize:10,color:T.t3}} title="Convertido pra BRL via câmbio estimado — Stripe converte automaticamente na cobrança">{fmM(c.feeFixo,moedaFee)}/mês na moeda do cliente</div>}
       {soGF&&c.feeBase&&<div style={{fontSize:10,color:T.t3}}>base IPCA: {c.feeBase}</div>}
       {c.feeMetodo&&PAYMENT_METHODS[c.feeMetodo]&&<div style={{fontSize:10,color:T.t3,display:"flex",gap:3,alignItems:"center"}} title={PAYMENT_METHODS[c.feeMetodo].desc}><span>{PAYMENT_METHODS[c.feeMetodo].ic}</span><span style={{color:PAYMENT_METHODS[c.feeMetodo].c,fontWeight:700}}>{PAYMENT_METHODS[c.feeMetodo].l}</span></div>}
@@ -25727,6 +25833,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       {}
       {tab==="relatorio" && (
         <div>
+          {/* v567: integrante de família — o relatório é um só, da família */}
+          {!c._familiaVirtual&&!headlessTipoRelatorio&&(function(){var fv=cvClienteFamilia(c);if(!fv)return null;return <div id="cv-aviso-rel-familia" style={{padding:"12px 14px",borderRadius:12,border:"1px solid rgba(var(--gold-rgb),0.4)",background:"rgba(var(--gold-rgb),0.07)",fontSize:12,color:T.t1,lineHeight:1.55,marginBottom:12}}>👨‍👩‍👧 <b>{c.nome}</b> faz parte da <b>{fv.nome}</b>. O relatório mensal é <b>um só, da família</b>: patrimônio somado de {fv._familia.membros.length} integrantes ({fv._familia.membros.map(function(m){return String(m.nome).split(" ")[0]}).join(", ")}), com a parte de cada um. Os botões abaixo geram o relatório da família; no envio em lote a família aparece uma vez.</div>;})()}
           {/* Auto-gera relatório quando vem do modal de aprovação */}
           {autoRelatorio && !reportHtml && (function(){
             var tipoRel=typeof autoRelatorio==="string"&&autoRelatorio!=="true"?autoRelatorio:"mensal";
@@ -25760,6 +25868,12 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                 sReportHtml(html);
               }
             };
+            /* v567: integrante de família → o relatório é o da família (mesma ficha oculta, com o cliente virtual) */
+            var _famRel=(!c._familiaVirtual&&tipoRel!=="planejamento")?cvClienteFamilia(c):null;
+            if(_famRel){
+              gerarRelatorioHtmlHeadless(_famRel,d,tipoRel).then(function(h){_finalizarAuto(h||null);});
+              return null;
+            }
             var _ehMensal=tipoRel==="mensal";
             Promise.all([
               /* Só usa o valor como "fechamento do mês" quando vem de verdade da API — ver
@@ -26302,7 +26416,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                         </div>
                       </div>
                     </Cd>
-                    <Cd onClick={function(){sReportHtml(gerarRelatorio("anual",d))}} style={{padding:20,cursor:"pointer",background:"linear-gradient(145deg,"+T.goldD+",rgba(var(--gold-rgb),0.04))",border:"1px solid "+T.gold+"33"}}>
+                    <Cd onClick={function(){if(!c._familiaVirtual&&gerarRelFamilia("anual"))return;sReportHtml(gerarRelatorio("anual",d))}} style={{padding:20,cursor:"pointer",background:"linear-gradient(145deg,"+T.goldD+",rgba(var(--gold-rgb),0.04))",border:"1px solid "+T.gold+"33"}}>
                       <div style={{display:"flex",alignItems:"center",gap:12}}>
                         <div style={{fontSize:32}}>📈</div>
                         <div style={{flex:1}}>
@@ -26525,7 +26639,31 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         var rt=mbs.reduce(function(s,m){return s+receitaTotalBRL(m);},0);
         return <div style={{paddingBottom:20}}>
           <div style={{fontSize:15,fontWeight:800,color:T.gold,marginBottom:4}}>{c.grupoFamiliarNome}</div>
-          <div style={{fontSize:10,color:T.t3,marginBottom:14}}>{mbs.length} integrantes · na lista de clientes e nas contagens a família aparece como 1 cliente. Cada integrante mantém o próprio cadastro (ativos, Gorila, interações e histórico).</div>
+          <div style={{fontSize:10,color:T.t3,marginBottom:14}}>{mbs.length} integrantes · na lista de clientes e nas contagens a família aparece como 1 cliente. Cada integrante mantém o próprio cadastro (ativos, Gorila, interações e histórico). O relatório mensal e o Painel do Cliente são da família (patrimônio somado).</div>
+          {(function(){
+            var ff=cvFeeFamilia(c);
+            if(!ff)return null;
+            var modoL={tabela_familia:"tabela "+nomeTabelaFee(mbs.find(function(m){return m.id===ff.principalId})||c),regressiva:"tabela regressiva",regressiva_hibrido:"híbrido (acima do limite: tabela)",fixo_hibrido:"híbrido (fee fixo)",fixo_abaixo_threshold:"fee fixo abaixo do limite",fixo:"taxa fixa digitada"}[ff.modoFee]||ff.modoFee;
+            var econ=ff.feeSeparado-ff.feeFam;
+            return <Cd id="cv-fee-familia" style={{padding:14,marginBottom:14}} hov={false}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,flexWrap:"wrap"}}>
+                <div style={{fontSize:12,fontWeight:800,color:T.gold}}>💳 Taxa da família <span style={{fontSize:9,fontWeight:700,color:T.t3,marginLeft:6,padding:"1px 6px",border:"1px solid "+T.bdr,borderRadius:5}}>uso interno — não aparece para o cliente</span></div>
+                <div style={{fontSize:18,fontWeight:900,color:T.green,fontFamily:"'JetBrains Mono',monospace"}}>{fm(ff.feeFam)}<span style={{fontSize:10,color:T.t3}}>/mês</span></div>
+              </div>
+              <div style={{fontSize:11,color:T.t2,marginTop:4,lineHeight:1.55}}>Faixa e taxa pelo <b>patrimônio somado</b>: {ff.taxaFam.toFixed(3).replace(".",",")}% a.m. sobre base de {fm(ff.baseFam)} · modelo de cobrança de <b>{ff.principalNome}</b> ({modoL}).{econ>0.005?<span> Separados, os integrantes pagariam {fm(ff.feeSeparado)} ({fm(econ)} a mais).</span>:null}</div>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:11,marginTop:10}}>
+                <thead><tr style={{color:T.t3,fontSize:9,textTransform:"uppercase",letterSpacing:.5}}><th style={{textAlign:"left",padding:"5px 6px"}}>Integrante</th><th style={{textAlign:"right",padding:"5px 6px"}}>Base</th><th style={{textAlign:"right",padding:"5px 6px"}}>Rateio</th><th style={{textAlign:"right",padding:"5px 6px"}}>Cobrar deste cadastro</th></tr></thead>
+                <tbody>{ff.membros.map(function(m){return <tr key={m.id} style={{borderTop:"1px solid "+T.bdrL}}>
+                  <td style={{padding:"6px"}}>{m.nome}{m.id===ff.principalId&&<span style={{fontSize:9,color:T.gold,marginLeft:5}}>principal</span>}</td>
+                  <td style={{padding:"6px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace"}}>{fm(m.base)}</td>
+                  <td style={{padding:"6px",textAlign:"right"}}>{(m.pct*100).toFixed(1).replace(".",",")}%</td>
+                  <td style={{padding:"6px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontWeight:800,color:T.green}}>{fm(m.fee)}</td></tr>})}
+                  <tr style={{borderTop:"1px solid "+T.bdr}}><td style={{padding:"6px",fontWeight:800}}>Total</td><td style={{padding:"6px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontWeight:800}}>{fm(ff.baseFam)}</td><td style={{padding:"6px",textAlign:"right"}}>100%</td><td style={{padding:"6px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontWeight:900,color:T.green}}>{fm(ff.feeFam)}</td></tr>
+                </tbody>
+              </table>
+              <div style={{fontSize:10,color:T.t3,marginTop:8,lineHeight:1.5}}>O rateio é proporcional à base de cada integrante (já com as exclusões dele) e fecha no centavo; é ele que entra em MRR, Recorrentes, conferência de recebimentos e no relatório. Ajuste manual de valor (Particularidades) continua valendo por cadastro. Para mudar quem define o modelo de cobrança, marque o principal no cartão Grupo Familiar.</div>
+            </Cd>;
+          })()}
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
             <Cd style={{padding:14}} hov={false} glow>
               <div style={{fontSize:8,color:T.t3,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>Patrimônio da família</div>
@@ -26888,7 +27026,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               <div style={{fontSize:10,color:T.t3,marginBottom:8,lineHeight:1.5}}>Integrantes do mesmo grupo (ex.: casal + empresa da família) aparecem como <b>1 cliente</b> na lista e nas contagens, com o patrimônio somado. Cada um continua com o próprio cadastro, Gorila e histórico. Para desfazer, clique em "remover" ou apague o nome.</div>
               <input type="text" placeholder="Ex: Família Silva" value={c.grupoFamiliarNome||""} onChange={function(e){var n=e.target.value;var gid=n?(c.grupoFamiliarId||c.id+"_g"):null;dp({t:"UC",p:{id:c.id,grupoFamiliarNome:n,grupoFamiliarId:gid}});if(n&&c.grupoFamiliarId)d.cl.forEach(function(x){if(x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId)dp({t:"UC",p:{id:x.id,grupoFamiliarNome:n}})});}} style={{width:"100%",padding:"8px 12px",background:T.w2,border:"1px solid "+T.bdrL,borderRadius:8,color:T.t1,fontSize:12,outline:"none",marginBottom:c.grupoFamiliarId?8:0}}/>
               {c.grupoFamiliarId && d.cl.filter(function(x){return x.id!==c.id&&!x.grupoFamiliarId;}).length>0 && (<select onChange={function(e){if(!e.target.value)return;dp({t:"UC",p:{id:e.target.value,grupoFamiliarId:c.grupoFamiliarId,grupoFamiliarNome:c.grupoFamiliarNome}});e.target.value="";}} style={{width:"100%",padding:"8px 12px",background:T.w2,border:"1px solid "+T.bdrL,borderRadius:8,color:T.t1,fontSize:12,outline:"none",marginTop:4}}><option value="">+ Adicionar membro...</option>{d.cl.filter(function(x){return x.id!==c.id&&!x.grupoFamiliarId;}).map(function(x){return <option key={x.id} value={x.id}>{x.nome}</option>;})}</select>)}
-              {c.grupoFamiliarId && d.cl.filter(function(x){return x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId;}).map(function(m){return (<div key={m.id} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 10px",background:T.w2,borderRadius:7,marginTop:4}}><span style={{flex:1,fontSize:12}}>{m.nome}</span><span onClick={function(){dp({t:"UC",p:{id:m.id,grupoFamiliarId:null,grupoFamiliarNome:null}});}} style={{color:T.red,fontSize:10,cursor:"pointer"}}>remover</span></div>);})}
+              {c.grupoFamiliarId && <label style={{display:"flex",alignItems:"center",gap:6,fontSize:11,color:T.t2,marginTop:8,cursor:"pointer"}}><input type="checkbox" checked={!!c.grupoFamiliarPrincipal} onChange={function(e){var on=e.target.checked;d.cl.forEach(function(x){if(x.grupoFamiliarId===c.grupoFamiliarId&&x.id!==c.id&&x.grupoFamiliarPrincipal&&on)dp({t:"UC",p:{id:x.id,grupoFamiliarPrincipal:false}})});dp({t:"UC",p:{id:c.id,grupoFamiliarPrincipal:on}});}}/> Principal da família (modelo de cobrança e contato do relatório). Sem marcação: o de maior patrimônio.</label>}
+              {c.grupoFamiliarId && d.cl.filter(function(x){return x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId;}).map(function(m){return (<div key={m.id} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 10px",background:T.w2,borderRadius:7,marginTop:4}}><span style={{flex:1,fontSize:12}}>{m.nome}{m.grupoFamiliarPrincipal&&<span style={{fontSize:9,color:T.gold,marginLeft:5}}>principal</span>}</span><span onClick={function(){dp({t:"UC",p:{id:m.id,grupoFamiliarId:null,grupoFamiliarNome:null}});}} style={{color:T.red,fontSize:10,cursor:"pointer"}}>remover</span></div>);})}
             </Cd>
             {/* === CASAL === */}
             <Cd style={{padding:18,marginBottom:12}} hov={false}>
@@ -44350,11 +44489,11 @@ function cvMontarPreview(){
   var famDemo=[];
   if(/[?&]famdemo=1(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
     var fg={grupoFamiliarId:"prev_fam_rob_g",grupoFamiliarNome:"Família Moreira"};
-    var gr=function(fim,rent){return {periods:[{p:"No mês",rent:rent}],dataIni:"2026-11-01",dataFim:fim,importedAt:Date.now()}};
+    var gr=function(fim,rent){return {periods:[{p:"Último Mês",rent:rent,cdi:0.0089,ipca:0.0033}],dataIni:"2026-11-01",dataFim:fim,importedAt:Date.now()}};
     famDemo=[
-      Object.assign({id:"prev_fam_rob",nome:"Roberto Moreira",status:"ativo",risco:"Moderado",sv:["patrimonio"],txGestao:0.5,pat:1840000,patGorila:1840000,_ativosTs:Date.now()-7*86400000,_gorilaRent:gr("2026-11-24",0.0094),_ativosImport:[{tk:"CDB DEMO 112%",nm:"CDB Demo 112% CDI",tp:"cdb",inst:"XP Investimentos",posR:1840000}]},fg),
-      Object.assign({id:"prev_fam_ren",nome:"Renata Moreira",status:"ativo",risco:"Moderado",sv:["patrimonio"],txGestao:0.5,pat:760000,patGorila:760000,_ativosTs:Date.now()-5*86400000,_gorilaRent:gr("2026-11-26",0.0112),_ativosImport:[{tk:"LCA DEMO 95%",nm:"LCA Demo 95% CDI",tp:"lca",inst:"BTG Pactual",posR:760000}]},fg),
-      Object.assign({id:"prev_fam_emp",nome:"RM Participações Ltda",isPJ:true,status:"ativo",risco:"Moderado",sv:["patrimonio"],txGestao:0.5,pat:2310000,patGorila:2310000,_ativosTs:Date.now()-21*86400000,_gorilaRent:gr("2026-11-10",0.0081),_ativosImport:[{tk:"FUNDO DEMO RF",nm:"Fundo Demo Renda Fixa",tp:"fundo_rf",inst:"Itaú",posR:2310000}]},fg),
+      Object.assign({id:"prev_fam_rob",nome:"Roberto Moreira",grupoFamiliarPrincipal:true,tabelaFee:"gp4",email:"roberto.moreira@example.com",emailAcesso:"roberto.moreira@example.com",acessoClienteAtivo:false,status:"ativo",risco:"Moderado",sv:["patrimonio"],txGestao:0.15,pat:1840000,patGorila:1840000,_ativosTs:Date.now()-7*86400000,_gorilaRent:gr("2026-11-24",0.0094),_ativosImport:[{tk:"CDB DEMO 112%",nm:"CDB Demo 112% CDI",tp:"cdb",inst:"XP Investimentos",posR:1840000}]},fg),
+      Object.assign({id:"prev_fam_ren",nome:"Renata Moreira",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"gp4",txGestao:0.15,pat:760000,patGorila:760000,_ativosTs:Date.now()-5*86400000,_gorilaRent:gr("2026-11-26",0.0112),_ativosImport:[{tk:"LCA DEMO 95%",nm:"LCA Demo 95% CDI",tp:"lca",inst:"BTG Pactual",posR:760000}]},fg),
+      Object.assign({id:"prev_fam_emp",nome:"RM Participações Ltda",isPJ:true,status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"gp4",txGestao:0.125,pat:2310000,patGorila:2310000,_ativosTs:Date.now()-21*86400000,_gorilaRent:gr("2026-11-10",0.0081),_ativosImport:[{tk:"FUNDO DEMO RF",nm:"Fundo Demo Renda Fixa",tp:"fundo_rf",inst:"Itaú",posR:2310000}]},fg),
       {id:"prev_casal_jc",nome:"Jonas e Clara Teixeira",status:"ativo",risco:"Moderado",tipoCli:"casal",sv:["patrimonio","planejamento"],feeFixo:600,txGestao:0.5,pat:520000,patGorila:520000,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr("2026-11-30",0.0101),conjuge:{nome:"Clara Teixeira",patGorila:310000,_ativosImport:[]},_ativosImport:[{tk:"TESOURO DEMO",nm:"Tesouro Demo IPCA+ 2032",tp:"tesouro",inst:"XP Investimentos",posR:520000}]}
     ];
   }
@@ -44458,6 +44597,8 @@ function App({authUser,preview}){
     return{cl:iC,it:iI,lds:[],fin:{entradas:[],despesas:[]},parceiros:{parceiros:[],indicacoes:[]},vistaLearning:[],ag:[],tpAg:TIPOS_AGENDA_DEFAULT.slice(),overviewMercado:{},config:{}};
   })();
   const[d,dp]=useReducer(rd,initState);
+  /* v567: lista atual de clientes para as contas de família (taxa somada, relatório e painel da família) */
+  window._cvTodosClientes=d.cl;
 
   /* === TAXAS BCB — carregadas uma vez, passadas para todos os componentes === */
   const[taxasBCB,sTaxasBCB]=useState(null);
@@ -45174,7 +45315,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v567</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v567</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
