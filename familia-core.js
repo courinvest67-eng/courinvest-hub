@@ -192,6 +192,36 @@
     return pm && typeof pm.rent === "number" ? pm.rent : null;
   }
 
+  /* v569: ganho do mês de UMA carteira — resultado em R$ do extrato; sem ele, patrimônio × rentabilidade do mês. */
+  function ganhoDe(u) {
+    if (!u || !u.gr) return null;
+    if (typeof u.gr.resultado === "number" && u.gr.resultado !== 0) return { valor: u.gr.resultado, estimado: false };
+    var r = rentMesDe(u.gr);
+    return r === null ? null : { valor: (u.pat || 0) * r, estimado: true };
+  }
+  /* v569: a lista de ativos de cada carteira tem que somar o patrimônio da carteira (o do quadro "Patrimônio por
+     Integrante"). Quando não soma — ex.: ativos que ficaram de uma importação anterior ao lado do patrimônio do
+     extrato novo — as posições dessa carteira são ajustadas na proporção, para o total bater centavo a centavo.
+     Só mexe quando todos os ativos têm posição em R$ (posR); senão deixa como está. Devolve a diferença encontrada. */
+  function conciliarAtivos(ativos, pat) {
+    var arr = ativos || [];
+    var soma = arr.reduce(function (s, a) { return s + (+a.posR || 0); }, 0);
+    if (!(pat > 0) || !arr.length || !(soma > 0) || arr.some(function (a) { return !(+a.posR > 0) && !a._liquidado && ((+a.qtd || 0) * (+a.pa || 0)) > 0; })) return { ativos: arr, diferenca: 0, ajustado: false };
+    var dif = Math.round((pat - soma) * 100) / 100;
+    if (Math.abs(dif) < 0.01) return { ativos: arr, diferenca: 0, ajustado: false };
+    var f = pat / soma, iMax = -1;
+    var out = arr.map(function (a) {
+      var o = {}; for (var k in a) o[k] = a[k];
+      if (+a.posR > 0) { o.posR = Math.round(a.posR * f * 100) / 100; if ((+o.qtd || 0) > 0) o.pa = o.posR / o.qtd; }
+      return o;
+    });
+    out.forEach(function (o, i) { if (+o.posR > 0 && (iMax < 0 || o.posR > out[iMax].posR)) iMax = i; });
+    var acum = out.reduce(function (s, o) { return s + (+o.posR || 0); }, 0);
+    /* sobra de arredondamento (centavos) vai para a maior posição */
+    if (iMax >= 0) { out[iMax].posR = Math.round((out[iMax].posR + (pat - acum)) * 100) / 100; if ((+out[iMax].qtd || 0) > 0) out[iMax].pa = out[iMax].posR / out[iMax].qtd; }
+    return { ativos: out, diferenca: dif, ajustado: true };
+  }
+
   /* Junta os históricos de rentabilidade: cada período (Último Mês, 12m…) é a média ponderada pelo patrimônio
      das carteiras que têm aquele período. Valores em R$ (aportes…) são somados. O resultado do mês é a soma
      dos resultados; carteira sem resultado em R$ entra com patrimônio × rentabilidade do mês (estimado). */
@@ -214,14 +244,17 @@
       return { p: k, rent: x.sw > 0 ? x.sr / x.sw : null, cdi: b.cdi, ibov: b.ibov, ipca: b.ipca, sharpe: null, vol: null, integrantes: x.n };
     });
     var soma = function (k) { var t = 0, tem = false; com.forEach(function (u) { var v = u.gr[k]; if (typeof v === "number") { t += v; tem = true; } }); return tem ? t : undefined; };
+    /* v569: o ganho do mês da família/casal é SEMPRE a soma do ganho de cada carteira (o mesmo número que
+       aparece na linha do integrante): resultado em R$ do extrato quando houver; senão patrimônio × rentabilidade
+       do mês (estimado). Antes, se nenhuma carteira tivesse resultado em R$, o relatório estimava pelo total da
+       lista de ativos — que pode não bater com a soma dos patrimônios. */
     var resultado = undefined, estimado = false;
-    if (com.some(function (u) { return typeof u.gr.resultado === "number" && u.gr.resultado !== 0; })) {
-      resultado = 0;
-      com.forEach(function (u) {
-        if (typeof u.gr.resultado === "number" && u.gr.resultado !== 0) resultado += u.gr.resultado;
-        else { var r = rentMesDe(u.gr); if (r !== null) { resultado += (u.pat || 0) * r; estimado = true; } }
-      });
-    }
+    com.forEach(function (u) {
+      var g = ganhoDe(u);
+      if (g === null) return;
+      resultado = (resultado || 0) + g.valor;
+      if (g.estimado) estimado = true;
+    });
     var datas = function (k) { return com.map(function (u) { return u.gr[k]; }).filter(function (v) { return typeof v === "string" && /^\d{4}-\d{2}/.test(v); }).sort(); };
     var fins = datas("dataFim"), inis = datas("dataIni");
     return { periods: periods, resultado: resultado, resultadoEstimado: estimado || undefined, aportes: soma("aportes"), retiradas: soma("retiradas"), captacao: soma("captacao"),
@@ -235,7 +268,11 @@
     var ativos = [], prov = [], movs = [], objs = [], sv = [], unid = [];
     var tagar = function (arr, quem) { return (arr || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; o._titular = quem; return o; }); };
     ms.forEach(function (m) {
-      carteiras(m).forEach(function (u) { unid.push(u); ativos = ativos.concat(tagar(u.ativos, u.nome)); });
+      carteiras(m).forEach(function (u) {
+        var cc = conciliarAtivos(u.ativos, u.pat);
+        u.ajusteAtivos = cc.ajustado ? cc.diferenca : 0;
+        unid.push(u); ativos = ativos.concat(tagar(cc.ativos, u.nome));
+      });
       prov = prov.concat(m.proventos || []); movs = movs.concat(m.movimentacoes || []); objs = objs.concat(m.objetivos || []);
       (m.sv || []).forEach(function (x) { if (sv.indexOf(x) < 0) sv.push(x); });
     });
@@ -266,7 +303,8 @@
     v._familia = {
       id: extra.id, nome: nome, principalId: P.id, casal: !!extra.casal,
       membros: unid.map(function (u) {
-        return { id: u.id, nome: u.nome, pat: u.pat, pct: tot > 0 ? u.pat / tot : 0, dataFim: u.gr && u.gr.dataFim || null, rentMes: rentMesDe(u.gr), email: u.email, conjuge: !!u.conjuge };
+        var g = ganhoDe(u);
+        return { id: u.id, nome: u.nome, pat: u.pat, pct: tot > 0 ? u.pat / tot : 0, dataFim: u.gr && u.gr.dataFim || null, rentMes: rentMesDe(u.gr), ganhoMes: g ? g.valor : null, ganhoEstimado: !!(g && g.estimado), ajusteAtivos: u.ajusteAtivos || 0, email: u.email, conjuge: !!u.conjuge };
       })
     };
     return v;
@@ -333,5 +371,5 @@
     return out;
   }
 
-  return { ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
+  return { ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
 });

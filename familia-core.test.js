@@ -140,4 +140,40 @@ eq("família com cônjuge (ativosBase): soma bate", somaPos(rodaAB(vfc, "consoli
 var hFam = [Object.assign({}, casal[0], { patHistorico: [{ ym: "2026-10", pat: 1 }, { ym: "2026-11", pat: 2 }] }), Object.assign({}, casal[1], { patHistorico: [{ ym: "2026-09", pat: 5 }, { ym: "2026-10", pat: 10 }, { ym: "2026-11", pat: 20 }] })];
 eq("família: histórico somado só nos meses de todos", F.montarClienteFamilia(hFam[0], hFam).patHistorico.map(function (h) { return [h.ym, h.pat]; }), [["2026-10", 11], ["2026-11", 22]]);
 eq("index.html: relatório usa cvClienteRelatorio (família ou casal)", (html.match(/cvClienteRelatorio\(c\)/g) || []).length >= 2 && /montarClienteCasal\(c\)\|\|c/.test(html), true);
+/* v569 — o Resumo (Patrimônio, ganho do mês, rentabilidade) tem que bater com o quadro "Patrimônio por Integrante".
+   Caso real (dados inventados aqui): o patrimônio de cada integrante veio do extrato novo, mas a lista de ativos de um
+   deles ainda tinha um ativo de uma importação anterior (soma ≠ patrimônio), e o resultado em R$ de outro era antigo. */
+function gr569(rent, res) { return { periods: [{ p: "Periodo", rent: rent }, { p: "Último Mês", rent: rent, ipca: 0.0034 }], resultado: res, dataIni: "2026-11-01", dataFim: "2026-11-30" }; }
+var fam569 = [
+  { id: "f1", nome: "Rita Campos", status: "ativo", sv: ["patrimonio"], grupoFamiliarId: "f1_g", grupoFamiliarNome: "Família Campos", pat: 210000.5, patGorila: 210000.5,
+    _ativosImport: ativosCasal("RITA", 210000.5, 15, 5).concat([{ tk: "RITA VELHO", nm: "Ativo que já saiu da carteira", posR: 1250.3, qtd: 1, pa: 1250.3, tp: "cdb" }]), _gorilaRent: gr569(0.0096, 2010.4) },
+  { id: "f2", nome: "Otto Campos", status: "ativo", sv: ["patrimonio"], grupoFamiliarId: "f1_g", grupoFamiliarNome: "Família Campos", pat: 170500.25, patGorila: 170500.25,
+    _ativosImport: ativosCasal("OTTO", 170500.25 - 512.3, 20, 5), _gorilaRent: gr569(0.0123, 0) }
+];
+var v569 = F.montarClienteFamilia(fam569[0], fam569);
+var tot569 = v569._familia.membros.reduce(function (s, m) { return s + m.pat; }, 0);
+eq("v569: total da família = soma dos patrimônios", Math.round(tot569 * 100) / 100, 380500.75);
+eq("v569: card Patrimônio (ativosBase) = total da família", somaPos(rodaAB(v569, "consolidado", { FamiliaCore: F })), 380500.75);
+eq("v569: cada carteira soma o próprio patrimônio", fam569.map(function (m) { var nm = m.nome; return Math.round(v569._ativosImport.filter(function (a) { return a._titular === nm; }).reduce(function (s, a) { return s + a.posR; }, 0) * 100) / 100; }), [210000.5, 170500.25]);
+eq("v569: diferença encontrada fica registrada", v569._familia.membros.map(function (m) { return m.ajusteAtivos; }), [-1250.3, 512.3]);
+var gm569 = v569._familia.membros.map(function (m) { return m.ganhoMes; });
+eq("v569: ganho de cada integrante (resultado; sem resultado = pat × rent)", gm569.map(function (x) { return Math.round(x * 100) / 100; }), [2010.4, Math.round(170500.25 * 0.0123 * 100) / 100]);
+eq("v569: ganho do mês = soma dos ganhos dos integrantes", Math.round(v569._gorilaRent.resultado * 100) / 100, Math.round((gm569[0] + gm569[1]) * 100) / 100);
+eq("v569: rentabilidade do mês = média ponderada dos integrantes", Math.round(F.rentMesDe(v569._gorilaRent) * 1e8), Math.round((0.0096 * 210000.5 + 0.0123 * 170500.25) / 380500.75 * 1e8));
+/* nenhum integrante com resultado em R$: o ganho ainda é a soma pat × rent (antes caía na estimativa pelo total da lista de ativos) */
+var semRes = fam569.map(function (m) { return Object.assign({}, m, { _gorilaRent: gr569(m.id === "f1" ? 0.0096 : 0.0123, 0) }); });
+var vSR = F.montarClienteFamilia(semRes[0], semRes);
+eq("v569: sem resultado em R$ → ganho = soma pat × rent", Math.round(vSR._gorilaRent.resultado * 100) / 100, Math.round((210000.5 * 0.0096 + 170500.25 * 0.0123) * 100) / 100);
+/* casal num cadastro só com a mesma inconsistência */
+var casal569 = Object.assign({}, fam569[0], { id: "c569", nome: "Rita e Otto Campos", grupoFamiliarId: undefined, conjuge: { nome: "Otto Campos", patGorila: 170500.25, _ativosImport: fam569[1]._ativosImport, _gorilaRent: gr569(0.0123, 1500) } });
+var vc569 = F.montarClienteCasal(casal569);
+eq("v569 casal: card = total do casal", somaPos(rodaAB(vc569, "consolidado", { FamiliaCore: F })), 380500.75);
+eq("v569 casal: ganho = soma dos dois", Math.round(vc569._gorilaRent.resultado * 100) / 100, 3510.4);
+/* lista que já bate com o patrimônio fica intacta */
+var ok569 = F.conciliarAtivos([{ tk: "A", posR: 100 }, { tk: "B", posR: 50.5 }], 150.5);
+eq("v569: lista certa não é mexida", [ok569.ajustado, ok569.ativos[0].posR, ok569.ativos[1].posR], [false, 100, 50.5]);
+eq("v569: ativo sem posição em R$ (ex.: dólar) → não ajusta", F.conciliarAtivos([{ tk: "A", posR: 100 }, { tk: "US", qtd: 2, pa: 10 }], 300).ajustado, false);
+/* "📥 Gorila" da ficha: extrato completo substitui a lista e atualiza a rentabilidade (não junta com a lista velha) */
+eq("v569 index.html: 📥 Gorila da ficha substitui a lista e atualiza _gorilaRent", /_extratoCompleto=!!\(isExcel&&patBruto>0&&headerRow>=0\)/.test(html) && /_gorilaRent:_grNovo\|\|null/.test(html) && /var cvGorilaRentDoAoa=function\(aoa,pv\)/.test(html), true);
+eq("v569 index.html: quadro por integrante mostra o ganho de cada um", /Ganho no mês<\/th>/.test(html) && /m\.ganhoMes/.test(html), true);
 if (falhas) { console.error(falhas + " falha(s)"); process.exit(1); } else console.log("tudo ok");
