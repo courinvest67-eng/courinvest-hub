@@ -1,4 +1,4 @@
-# Courinvest Hub v566 (teste, não publicada)
+# Courinvest Hub v566
 
 Versão do service worker: `566`. Construída em cima da v565 (carteira ao vivo), pode ir junto com ela ou depois.
 

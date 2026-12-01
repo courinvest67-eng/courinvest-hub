@@ -1,6 +1,6 @@
-# Courinvest Hub v567 (teste, não publicada)
+# Courinvest Hub v567
 
-Versão do service worker: `567`. Construída em cima da v566 (que está em cima da v565). Pode ir junto com elas.
+Versão do service worker: `567` (cache `courinvest-v567`). Publicada junto com a v565 (carteira ao vivo) e a v566 (avisos de vencimento).
 
 ## Famílias como um cliente só
 
@@ -51,6 +51,10 @@ Aprovado pelo Igor: a taxa de uma família é calculada **sobre o patrimônio so
 
 - Cada integrante com acesso ao Painel vê o **patrimônio da família** ("Patrimônio da Família X") com barras por integrante (primeiro nome, valor, %). O login/e-mail de cada um não muda.
 - Nenhuma taxa da Courinvest vai para o Painel (verificado na projeção).
+
+## PDF do relatório: quebra de página no lugar certo
+
+Linhas da Composição Detalhada não são mais cortadas na troca de página (ex.: nome do ativo no pé de uma página e a descrição na seguinte, com o cabeçalho por cima). O corte agora é medido na própria cópia que vira imagem no PDF; título de grupo ("● Renda Fixa") vai para a página seguinte junto com os ativos; página só um pouco maior que uma A4 é reduzida para não sobrar folha quase em branco. Vale para relatório mensal, Baixar PDF, Relatório de IR, proposta e apresentação. Detalhes em `CHANGELOG-v567-pdf.md`.
 
 ## Pré-visualização
 

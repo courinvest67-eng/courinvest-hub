@@ -1,4 +1,4 @@
-# Courinvest Hub v565 (teste, não publicada)
+# Courinvest Hub v565
 
 Versão do service worker: `565`. O cache do app passa a `courinvest-v565`.
 

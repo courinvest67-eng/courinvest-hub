@@ -657,6 +657,32 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
     try{
       /* v548: escala adaptativa — celular ou relatório longo usam 1.2 (mais leve/rápido) em vez de 1.5 */
       var _escalaPdf=(window.innerWidth<768||pageEls.length>14)?1.2:1.5;
+      /* v567 — QUEBRA DE PÁGINA NO LUGAR CERTO (relato do Igor com print: linha do BDIF11 cortada no
+         fim da página e o cabeçalho da tabela repetido POR CIMA do resto dela na página seguinte).
+         Causa: os pontos de corte (bordas de linha/bloco) eram medidos no DOM da tela, mas o
+         html2canvas desenha uma CÓPIA da página num iframe próprio, onde as fontes do relatório
+         (Outfit/JetBrains Mono 700/Cormorant) saem com métricas um pouco diferentes — cada linha da
+         Composição Detalhada ficava ~1,5px mais baixa na imagem do que na medição. Numa tabela de
+         100+ ativos isso acumulava centenas de pixels e o "corte na borda da linha" caía no meio
+         de uma linha. Correção: medir as posições na PRÓPRIA cópia que o html2canvas desenha
+         (onclone), marcando cada elemento com um índice (data-pdfk) antes da captura. Elemento sem
+         medida na cópia (não deveria acontecer) cai na medição da tela, como antes. */
+      var _marcarParaMedirPdf=function(raiz){
+        var todos=raiz.getElementsByTagName("*");
+        for(var mk=0;mk<todos.length;mk++)todos[mk].setAttribute("data-pdfk",String(mk));
+      };
+      var _medirLayoutDaCopia=function(clonedEl){
+        try{
+          var er=clonedEl.getBoundingClientRect();
+          var mapa={};
+          var todos=clonedEl.querySelectorAll("[data-pdfk]");
+          for(var mk=0;mk<todos.length;mk++){
+            var rr=todos[mk].getBoundingClientRect();
+            mapa[todos[mk].getAttribute("data-pdfk")]={t:rr.top-er.top,b:rr.bottom-er.top};
+          }
+          return {w:er.width,h:er.height,mapa:mapa};
+        }catch(_mErr){console.warn("[PDF] Não consegui medir a cópia da página:",_mErr);return null;}
+      };
       ctl.total=pageEls.length;ctl.ping=Date.now();
       for(var pi=0;pi<pageEls.length;pi++){
         if(ctl.abort){ctl.motivo=ctl.motivo||"cancelado";break;}
@@ -678,7 +704,8 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
              das letras em vez do gradiente sutil (reportado com print: capa da proposta e o valor
              "R$ 5.360,00" saindo visualmente quebrados no PDF do e-mail, apesar de saírem perfeitos
              no "Imprimir/Salvar PDF" do navegador e na tela). */
-          canvas=await window.html2canvas(pageEls[pi],{scale:_escalaPdf,useCORS:true,backgroundColor:"#ffffff",onclone:function(_clonedDoc,clonedEl){_forcarTemaClaroParaCaptura(_clonedDoc);_prepararGradienteTextoParaCaptura(clonedEl);_prepararImagensQuebradasParaCaptura(clonedEl);}});
+          var _layoutCopia=null;_marcarParaMedirPdf(pageEls[pi]);
+          canvas=await window.html2canvas(pageEls[pi],{scale:_escalaPdf,useCORS:true,backgroundColor:"#ffffff",onclone:function(_clonedDoc,clonedEl){_forcarTemaClaroParaCaptura(_clonedDoc);_prepararGradienteTextoParaCaptura(clonedEl);_prepararImagensQuebradasParaCaptura(clonedEl);_layoutCopia=_medirLayoutDaCopia(clonedEl);}});
         }catch(_pageErr){
           console.warn("[PDF] Página "+pi+" falhou ao renderizar, pulando:",_pageErr);
           ctl.paginasFalhas=(ctl.paginasFalhas||0)+1;ctl.ultimoErroPagina=String((_pageErr&&_pageErr.message)||_pageErr);
@@ -727,6 +754,20 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
           doc.addImage(canvas.toDataURL("image/jpeg",0.95),"JPEG",0,0,pageW,imgH);
           pagesOk++;
           adicionarLinksClicaveis(pageEls[pi],imgH);
+        }else if(imgH<=pageH*1.1){
+          /* v567: página só um pouco mais alta que uma A4 (até 10%) — ex: Composição Detalhada de
+             carteira curta + rodapé. Antes, o que passava (quase sempre só o rodapé "Courinvest
+             Consultoria em Investimentos" + aviso) virava uma folha extra quase em branco. Agora a
+             página inteira é reduzida levemente pra caber numa A4 só (sem corte nenhum); as faixas
+             laterais que sobram recebem a cor da borda da própria página. */
+          var _kRed=pageH/imgH,_wRed=pageW*_kRed,_xRed=(pageW-_wRed)/2;
+          if(pagesOk>0)doc.addPage([pageW,pageH],"p");
+          try{
+            var _px=canvas.getContext("2d").getImageData(1,Math.floor(canvas.height/2),1,1).data;
+            doc.setFillColor(_px[0],_px[1],_px[2]);doc.rect(0,0,pageW,pageH,"F");
+          }catch(_corErr){}
+          doc.addImage(canvas.toDataURL("image/jpeg",0.95),"JPEG",_xRed,0,_wRed,pageH);
+          pagesOk++;
         }else{
           /* Página de conteúdo mais alta que uma folha A4 (comum em Objetivos com várias metas
              vinculadas, ou Composição Detalhada com muitos ativos). Mede a posição de cada bloco
@@ -743,10 +784,23 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
              sem tabela dentro (raríssimo) ainda cai no fatiamento por pixel fixo, como último
              recurso, só pra esse trecho específico. */
           var pxPorPagina=canvas.width*(pageH/pageW);
-          var elRect=pageEls[pi].getBoundingClientRect();
+          /* v567: posições vêm da cópia desenhada (ver _medirLayoutDaCopia), no mesmo referencial
+             da imagem: topo da página = 0. */
+          var _elRectTela=pageEls[pi].getBoundingClientRect();
+          var _lc=_layoutCopia;
+          var elRect=_lc?{top:0,width:_lc.w}:{top:_elRectTela.top,width:_elRectTela.width};
+          var _rr=function(el){
+            var k=el&&el.getAttribute&&el.getAttribute("data-pdfk");
+            var m=(_lc&&k!=null)?_lc.mapa[k]:null;
+            if(m)return {top:m.t,bottom:m.b,height:m.b-m.t};
+            var r=el&&el.getBoundingClientRect?el.getBoundingClientRect():null;
+            if(!r)return null;
+            var dy=_lc?-_elRectTela.top:0;
+            return {top:r.top+dy,bottom:r.bottom+dy,height:r.height};
+          };
           var scaleFactor=elRect.width>0?(canvas.width/elRect.width):1.5;
           var blocos=Array.prototype.filter.call(pageEls[pi].children,function(el){
-            var r=el.getBoundingClientRect&&el.getBoundingClientRect();
+            var r=_rr(el);
             return r&&r.height>0;
           });
 
@@ -789,7 +843,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
             var i=0;
             while(i<lista.length){
               var bl=lista[i];
-              var r=bl.getBoundingClientRect();
+              var r=_rr(bl);
               var topoPx=(r.top-elRect.top)*scaleFactor;
               var fimPx=(r.bottom-elRect.top)*scaleFactor;
               var headerAltura=estado.headerTopo!=null?Math.max(0,estado.headerFim-estado.headerTopo):0;
@@ -812,7 +866,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                    deixa TODO o resto caber numa página só — ou seja, recua o quanto for preciso
                    (não só o último bloco) pra próxima página sair "cheia" em vez de uma migalha. */
                 var ultimoDaLista=lista[lista.length-1];
-                var ultimoR=ultimoDaLista.getBoundingClientRect();
+                var ultimoR=_rr(ultimoDaLista);
                 var finalListaFimPx=(ultimoR.bottom-elRect.top)*scaleFactor;
                 /* BUG (v406): como "candidatos" cresce em ordem crescente e a condição
                    "(finalListaFimPx-cand)<=pxPorPagina" fica MAIS fácil de satisfazer quanto
@@ -840,7 +894,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                  título da seção que veio logo antes da tabela), em vez de jogar fora esse espaço
                  só pra começar a tabela numa folha em branco. */
               var filhos=Array.prototype.filter.call(bl.children||[],function(el2){
-                var rr=el2.getBoundingClientRect&&el2.getBoundingClientRect();
+                var rr=_rr(el2);
                 return rr&&rr.height>0;
               });
               var tabela=(bl.tagName==="TABLE")?bl:(bl.querySelector?bl.querySelector("table"):null);
@@ -858,7 +912,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                  com bl===tabela (sem irmãos depois pra perder), e o fatiamento por linha roda certo. */
               if(tabela&&tabela.rows&&tabela.rows.length>1&&(bl.tagName==="TABLE"||filhos.length<=1)){
                 var linhas=Array.prototype.slice.call(tabela.rows);
-                var hr=linhas[0].getBoundingClientRect();
+                var hr=_rr(linhas[0]);
                 var headerTopoPx=(hr.top-elRect.top)*scaleFactor;
                 var headerFimPx=(hr.bottom-elRect.top)*scaleFactor;
                 var headerAlturaPx=Math.max(0,headerFimPx-headerTopoPx);
@@ -866,12 +920,24 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                 var curHeaderTopo=estado.headerTopo,curHeaderFim=estado.headerFim;
                 var curEhContinuacao=(estado.headerTopo!=null);
                 for(var li=1;li<linhas.length;li++){
-                  var lr=linhas[li].getBoundingClientRect();
+                  var lr=_rr(linhas[li]);
                   var linhaTopoPx=(lr.top-elRect.top)*scaleFactor;
                   var linhaFimPx=(lr.bottom-elRect.top)*scaleFactor;
                   var hAlt=curEhContinuacao?headerAlturaPx:0;
                   var limiteAtual=curInicio+(pxPorPagina-hAlt);
                   if(linhaFimPx>limiteAtual&&linhaTopoPx>curInicio){
+                    /* v567: não deixa linha de GRUPO (ex: "● Renda Fixa", "↳ LCI · 5 ativos" — linhas
+                       com célula colspan) sozinha no pé da página, separada dos ativos dela: recua o
+                       corte pra antes do(s) título(s) de grupo, que passam pra página seguinte junto. */
+                    var _liCorte=li;
+                    while(_liCorte-1>=1){
+                      var _trAnt=linhas[_liCorte-1];
+                      var _ehGrupo=_trAnt.querySelector&&_trAnt.querySelector("td[colspan],th[colspan]")&&!(_trAnt.classList&&_trAnt.classList.contains("total-row"));
+                      if(!_ehGrupo)break;
+                      var _topoAnt=_rr(_trAnt).top*scaleFactor;
+                      if(_topoAnt<=curInicio+1)break;
+                      _liCorte--;linhaTopoPx=_topoAnt;
+                    }
                     /* Fecha o pedaço atual da tabela na borda desta linha (nunca no meio dela). */
                     segmentos.push({inicio:curInicio,fim:linhaTopoPx,headerTopo:curEhContinuacao?curHeaderTopo:null,headerFim:curEhContinuacao?curHeaderFim:null});
                     curInicio=linhaTopoPx;
@@ -45315,7 +45381,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v567</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v567</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
