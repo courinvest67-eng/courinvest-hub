@@ -470,6 +470,41 @@
     return { total: total, linhas: linhas };
   }
 
+  /* v571: destinatários do e-mail do relatório. Aceita vários endereços separados por vírgula, ponto e
+     vírgula, espaço ou quebra de linha; valida cada um, tira repetidos (sem diferenciar maiúsculas) e
+     devolve o texto normalizado "a@x.com, b@y.com" (formato que o EmailJS aceita no {{to_email}}). */
+  var EMAIL_RE = /^[^\s@,;<>()]+@[^\s@,;<>()]+\.[^\s@,;<>()]+$/;
+  function normalizarEmails(txt) {
+    var vistos = {}, ok = [], inv = [];
+    String(txt == null ? "" : txt).split(/[,;\s]+/).forEach(function (e) {
+      e = e.trim().replace(/^<|>$/g, "");
+      if (!e) return;
+      var k = e.toLowerCase();
+      if (vistos[k]) return;
+      vistos[k] = 1;
+      (EMAIL_RE.test(e) ? ok : inv).push(e);
+    });
+    return { emails: ok, invalidos: inv, texto: ok.join(", ") };
+  }
+  /* Família (cliente virtual) ou casal num cadastro só: e-mail de TODOS os integrantes (titular + cônjuge
+     de cada cadastro). Cliente individual: só o e-mail dele (não muda nada). override = texto digitado/salvo
+     pelo consultor (c.emailsRelatorio), que tem prioridade quando tiver pelo menos um e-mail válido. */
+  function emailsRelatorio(c, override) {
+    if (!c) return normalizarEmails("");
+    var ov = override != null ? override : c.emailsRelatorio;
+    if (ov != null && String(ov).trim()) { var n0 = normalizarEmails(ov); if (n0.emails.length || n0.invalidos.length) return n0; }
+    var lista = [];
+    if (c._familia && c._familia.membros && c._familia.membros.length) {
+      lista = c._familia.membros.map(function (m) { return m.email; });
+      if (c.emailsFamilia) lista = lista.concat(c.emailsFamilia);
+    } else {
+      lista = [c.email];
+      /* casal num cadastro só (sem carteira do cônjuge): titular + e-mail do cônjuge, se cadastrado */
+      if ((c.tipoCli === "casal" || c.tipoCli === "familia") && c.conjuge && c.conjuge.email) lista.push(c.conjuge.email);
+    }
+    return normalizarEmails(lista.filter(Boolean).join(", "));
+  }
+
   function ptBrNumerosHtml(html) {
     var partes = String(html || "").split(/(<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]*>)/i);
     for (var i = 0; i < partes.length; i++) {
@@ -490,5 +525,5 @@
     return out;
   }
 
-  return { VERSAO: "571", ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, elegivelComeCotas: elegivelComeCotas, avisoComeCotas: avisoComeCotas, COME_COTAS_PCT_MIN: COME_COTAS_PCT_MIN, ptBrNumerosHtml: ptBrNumerosHtml, atribuicaoContribuicoes: atribuicaoContribuicoes, mesclarRent: mesclarRent, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
+  return { VERSAO: "571", ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, elegivelComeCotas: elegivelComeCotas, avisoComeCotas: avisoComeCotas, COME_COTAS_PCT_MIN: COME_COTAS_PCT_MIN, ptBrNumerosHtml: ptBrNumerosHtml, atribuicaoContribuicoes: atribuicaoContribuicoes, normalizarEmails: normalizarEmails, emailsRelatorio: emailsRelatorio, mesclarRent: mesclarRent, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
 });

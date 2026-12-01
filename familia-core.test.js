@@ -253,4 +253,32 @@ var swv = (html.match(/var SW_VERSION = '(\d+)'/) || [])[1];
 eq("v571 index.html: *-core.js com ?v= da versão (sem arquivo velho do cache)", ["couri", "portal", "cotacoes", "vencimentos", "familia"].every(function (n) { return html.indexOf('<script src="' + n + '-core.js?v=' + swv + '"></script>') >= 0; }), true);
 eq("v571 index.html: relatório da família confere a versão do familia-core", html.indexOf('window.FamiliaCore.VERSAO==="' + swv + '"') >= 0 && F.VERSAO === swv, true);
 eq("v571 index.html: notas sem termos internos", !/fonteRentUSD\+|cadastradas manualmente|Gorila\) no período|Não foi possível isolar o efeito cambial|proventos cadastrados/.test(html.slice(html.indexOf("var gerarRelatorio=function"), html.indexOf("var gerarRelatorio=function") + 400000).replace(/\/\*[\s\S]*?\*\//g, "")), true);
+/* ===== v571: e-mail do relatório para todos os integrantes (dados inventados) ===== */
+eq("v571: normaliza vírgula/ponto e vírgula, tira repetido", F.normalizarEmails(" a@exemplo.com; B@exemplo.com , a@EXEMPLO.com\n").texto, "a@exemplo.com, B@exemplo.com");
+eq("v571: e-mail inválido é apontado", F.normalizarEmails("a@exemplo.com, ruim@, sem-arroba").invalidos, ["ruim@", "sem-arroba"]);
+eq("v571: vazio", F.normalizarEmails("").emails, []);
+var famX = [
+  { id: "e1", nome: "Paulo Teste", status: "ativo", sv: ["patrimonio"], patGorila: 1000, grupoFamiliarId: "ge", grupoFamiliarNome: "Família Teste", _ativosImport: [{ tk: "A", posR: 1000 }] },
+  { id: "e2", nome: "Mariana Teste", status: "ativo", sv: ["patrimonio"], patGorila: 3000, grupoFamiliarId: "ge", grupoFamiliarNome: "Família Teste", _ativosImport: [{ tk: "A", posR: 3000 }] },
+  { id: "e3", nome: "Ex", status: "encerrado", sv: ["patrimonio"], patGorila: 1, grupoFamiliarId: "ge" },
+  { id: "e4", nome: "Solo", status: "ativo", sv: ["patrimonio"], patGorila: 5 }
+];
+var famE = [Object.assign({}, famX[0], { email: "paulo@exemplo.com" }), Object.assign({}, famX[1], { email: "mariana@exemplo.com" }), famX[2], famX[3]];
+var vE = F.montarClienteFamilia(famE[1], famE);
+eq("v571: família → e-mail dos dois integrantes", F.emailsRelatorio(vE).texto, "paulo@exemplo.com, mariana@exemplo.com");
+var famE2 = [Object.assign({}, famX[0], { email: "paulo@exemplo.com" }), Object.assign({}, famX[1], { email: "" }), famX[2], famX[3]];
+eq("v571: integrante sem e-mail não quebra", F.emailsRelatorio(F.montarClienteFamilia(famE2[1], famE2)).texto, "paulo@exemplo.com");
+var casalE = Object.assign({}, casalUm, { email: "caio@exemplo.com", conjuge: Object.assign({}, casalUm.conjuge, { email: "luana@exemplo.com" }) });
+eq("v571: casal num cadastro só (com carteira do cônjuge) → titular + cônjuge", F.emailsRelatorio(F.montarClienteCasal(casalE)).texto, "caio@exemplo.com, luana@exemplo.com");
+eq("v571: casal sem carteira do cônjuge → titular + cônjuge", F.emailsRelatorio({ id: "x", nome: "X e Y", tipoCli: "casal", email: "x@exemplo.com", conjuge: { nome: "Y", email: "y@exemplo.com" } }).texto, "x@exemplo.com, y@exemplo.com");
+eq("v571: cliente individual continua só com o e-mail dele", F.emailsRelatorio({ id: "i", nome: "Individual", email: "ind@exemplo.com", conjuge: { email: "nao@exemplo.com" } }).texto, "ind@exemplo.com");
+eq("v571: lista editada pelo consultor tem prioridade", F.emailsRelatorio(Object.assign({}, vE, { emailsRelatorio: "outro@exemplo.com; mariana@exemplo.com" })).texto, "outro@exemplo.com, mariana@exemplo.com");
+eq("v571: edição salva no principal vale no cliente virtual da família", F.emailsRelatorio(F.montarClienteFamilia(famE[1], [famE[0], Object.assign({}, famE[1], { emailsRelatorio: "a@exemplo.com, b@exemplo.com" }), famX[2], famX[3]])).emails.length, 2);
+/* index.html: envio usa a lista, pré-visualização nunca envia, campos aceitam vários e-mails */
+eq("v571 index.html: to_email do relatório mensal = lista de destinatários", /to_email:_dest\.texto/.test(html) && !/to_email:c\.email/.test(html), true);
+eq("v571 index.html: envio confirma mostrando os destinatários", /window\.confirm\("Enviar "\+aprovList\.length/.test(html) && /cvEmailsRel\(x\)/.test(html), true);
+eq("v571 index.html: pré-visualização não chama o EmailJS nem grava", /if\(window\._cvPreview\)return \(typeof window\._cvPreviewEmailStub/.test(html) && /window\._fbDB&&!window\._cvPreview/.test(html) && /_fbDB\|\|window\._cvPreview\|\|!ids/.test(html), true);
+eq("v571 index.html: IR aceita vários e-mails", /_nIR=window\.FamiliaCore/.test(html) && !/<input type="email" value=\{emailDestino\}/.test(html), true);
+eq("v571 index.html: Dash recebe dp (Configurar E-mail e edição dos destinatários)", /<Dash data=\{d\} dp=\{dp\}/.test(html) && /function Dash\(\{data:d,dp,/.test(html), true);
+eq("v571 index.html: cadastro tem e-mail do cônjuge", /E-mail do cônjuge \(recebe o relatório do casal\)/.test(html), true);
 if (falhas) { console.error(falhas + " falha(s)"); process.exit(1); } else console.log("tudo ok");

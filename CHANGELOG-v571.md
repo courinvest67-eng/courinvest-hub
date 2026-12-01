@@ -22,3 +22,15 @@ Removidos/reescritos: "extrato importado", "(Gorila)", "cadastradas manualmente"
 ## Depois de publicar
 
 Sem reimportação. Quem estiver com a aba aberta deve recarregar a página uma vez (a v571 já força o arquivo certo a partir daí).
+
+## Relatório da família/casal por e-mail para os dois
+
+Pedido do Igor: o relatório do casal tem que ir para o e-mail pessoal dos dois.
+
+- **Destinatários** (`FamiliaCore.emailsRelatorio`): família (cliente virtual) e casal num cadastro só → e-mail de todos os integrantes (titular e cônjuge de cada cadastro), sem repetidos, juntos como `a@x.com, b@y.com`. Cliente individual: só o e-mail dele (nada muda).
+- **Painel "Revisar e Enviar":** cada linha mostra para quem vai o e-mail; família/casal com campo editável (vírgula ou ponto e vírgula; cada endereço é validado; a edição fica salva no cadastro principal da família em `emailsRelatorio`). Antes de enviar, uma confirmação lista os destinatários de cada relatório; e-mail inválido bloqueia o envio.
+- **Envio (EmailJS):** `to_email` recebe a lista separada por vírgula. O template do EmailJS precisa ter `{{to_email}}` no campo **To Email** (é como os envios individuais já funcionam; o EmailJS aceita vários endereços separados por vírgula nesse campo).
+- **Cadastro:** campo "E-mail do cônjuge" no bloco do cônjuge.
+- **Botões "📧 Email" da aba Relatórios** (abrem o programa de e-mail) e **envio do Relatório de IR** aceitam mais de um endereço; o IR mostra "Vai para: …".
+- **Correção:** o botão "Configurar E-mail" do painel de envio dava erro (`dp` não chegava ao painel).
+- **Pré-visualização (`?preview=553`):** nunca chama o EmailJS, não sobe PDF nem grava status no banco (os testes usam um stub).
