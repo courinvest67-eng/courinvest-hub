@@ -70,7 +70,7 @@ eq("sozinho não é família", F.montarClienteFamilia(fam[3], fam), null);
 var lista = F.colapsarParaRelatorio([fam[0], fam[1], fam[3]], fam);
 eq("relatórios: 1 por família", lista.map(function (c) { return c.id + (c._familiaVirtual ? "*" : ""); }), ["f2*", "s1"]);
 var fs = require("fs"), html = fs.readFileSync(__dirname + "/index.html", "utf8");
-eq("index.html carrega familia-core.js", html.indexOf('<script src="familia-core.js"></script>') >= 0, true);
+eq("index.html carrega familia-core.js", /<script src="familia-core\.js(\?v=\d+)?"><\/script>/.test(html), true);
 var demo = html.slice(html.indexOf("?famdemo=1"), html.indexOf("cl:[ana,", html.indexOf("?famdemo=1")));
 var nomesDemo = Array.from(demo.matchAll(/nome:"([^"]+)"/g)).map(function (m) { return m[1]; });
 eq("demonstração só com nomes inventados", nomesDemo.length > 0 && nomesDemo.every(function (n) { return /^(Roberto Moreira|Renata Moreira|RM Participações Ltda|Jonas e Clara Teixeira|Clara Teixeira|Jonas Teixeira|Tiago Duarte|Bianca Lemos|Caio e Luana Prado|Luana Prado)$/.test(n); }), true);
@@ -222,4 +222,63 @@ eq("v570 index.html: classe do relatório vem da Classe do Gorila (macroAtivo)",
 eq("v570 index.html: come-cotas passa pelo limite (avisoComeCotas)", /FamiliaCore\.avisoComeCotas\(enr,mesRef\)/.test(html), true);
 eq("v570 index.html: IFIX/Poupança não são mais números fixos", !/tipo==="mensal"\?0\.80:2\.4/.test(html) && !/tipo==="mensal"\?0\.55:/.test(html), true);
 eq("v570 index.html: TWR em R$ não é mais estimado por pat×r/(1+r)", /RENTABILIDADE TWR \(DESDE O IN[ÍI]CIO\)/.test(html), true);
+/* ===== v571: atribuição por classe fecha com a rentabilidade da carteira (dados inventados) ===== */
+function somaL(r) { return Math.round(r.linhas.reduce(function (t, l) { return t + l.contrib; }, 0) * 100) / 100; }
+var cls571 = [{ classe: "Renda Fixa", v: 9000, ganho: 81.3 }, { classe: "Renda Variável", v: 900, ganho: 9.7 }, { classe: "Caixa", v: 100, ganho: 0 }];
+var a571 = F.atribuicaoContribuicoes(cls571, 0.93, 91, true);
+eq("v571: contribuições somam a rent. da carteira", somaL(a571), 0.93);
+eq("v571: sem linha Outros quando o ganho por ativo fecha", a571.linhas.some(function (l) { return l.outros; }), false);
+eq("v571: contribuição proporcional ao ganho da classe", a571.linhas[0].contrib, Math.round(0.93 * 81.3 / 91 * 100) / 100);
+/* parte do ganho sem dado por ativo (ex.: linha da família que perdeu o dado) → "Outros / eventos" e a soma fecha */
+var b571 = F.atribuicaoContribuicoes([{ classe: "Renda Fixa", v: 9000, ganho: 20 }, { classe: "Renda Variável", v: 900, ganho: 3 }], 0.93, 91, true);
+eq("v571: resto vira Outros / eventos e a soma fecha", [somaL(b571), b571.linhas[b571.linhas.length - 1].classe], [0.93, "Outros / eventos"]);
+/* arredondamento: soma das linhas (2 casas) = rent. mostrada */
+var c571 = F.atribuicaoContribuicoes([{ classe: "A", v: 1, ganho: 1 }, { classe: "B", v: 1, ganho: 1 }, { classe: "C", v: 1, ganho: 1 }], 1, 3, true);
+eq("v571: arredondamento não deixa sobra", somaL(c571), 1);
+/* ganho da carteira com sinal oposto à rent. (TWR) → não inverte sinais; resto em Outros */
+var d571 = F.atribuicaoContribuicoes([{ classe: "RF", v: 1000, ganho: 5 }, { classe: "RV", v: 1000, ganho: -8 }], 0.2, -3, true);
+eq("v571: sinais opostos — soma fecha e RF continua positiva", [somaL(d571), d571.linhas[0].contrib > 0, d571.linhas[1].contrib < 0], [0.2, true, true]);
+var e571 = F.atribuicaoContribuicoes([{ classe: "RF", v: 750, ganho: null }, { classe: "RV", v: 250, ganho: null }], 1.2, null, false);
+eq("v571: sem dado por ativo → peso × rent., soma fecha", [somaL(e571), e571.linhas[0].contrib], [1.2, 0.9]);
+/* família: Σ ganho por classe dos integrantes, mesmo com ativo em comum */
+var famA = [{ tk: "SELIC", posR: 1000, _gClasse: "Renda Fixa", _gRentPct: R([0.01, 0, 0, 0, 0]), _gRentRs: R([9.9, 0, 0, 0, 0]) }, { tk: "FII1", posR: 100, _gClasse: "Renda Variável", _gRentPct: R([0.02, 0, 0, 0, 0]), _gRentRs: R([1.96, 0, 0, 0, 0]) }];
+var famB = [{ tk: "SELIC", posR: 500, _gClasse: "Renda Fixa", _gRentPct: R([0.01, 0, 0, 0, 0]), _gRentRs: R([4.95, 0, 0, 0, 0]) }, { tk: "FII1", posR: 100, _gClasse: "Renda Variável", _gRentPct: R([0.02, 0, 0, 0, 0]), _gRentRs: R([1.96, 0, 0, 0, 0]) }];
+var famM = F.somarAtivosIguais(famA.concat(famB));
+var gRF = famM.filter(function (a) { return a._gClasse === "Renda Fixa"; }).reduce(function (t, a) { return t + a._gRentRs.periodo; }, 0);
+eq("v571: ativo em comum mantém o ganho dos dois integrantes", Math.round(gRF * 100) / 100, 14.85);
+eq("v571: versão do familia-core", F.VERSAO, "571");
+/* index.html */
+eq("v571 index.html: sem texto de diferença na Atribuição", !/difere da rent\. da carteira/.test(html) && /atribuicaoContribuicoes\(classesOrdenadas/.test(html), true);
+var swv = (html.match(/var SW_VERSION = '(\d+)'/) || [])[1];
+eq("v571 index.html: *-core.js com ?v= da versão (sem arquivo velho do cache)", ["couri", "portal", "cotacoes", "vencimentos", "familia"].every(function (n) { return html.indexOf('<script src="' + n + '-core.js?v=' + swv + '"></script>') >= 0; }), true);
+eq("v571 index.html: relatório da família confere a versão do familia-core", html.indexOf('window.FamiliaCore.VERSAO==="' + swv + '"') >= 0 && F.VERSAO === swv, true);
+eq("v571 index.html: notas sem termos internos", !/fonteRentUSD\+|cadastradas manualmente|Gorila\) no período|Não foi possível isolar o efeito cambial|proventos cadastrados/.test(html.slice(html.indexOf("var gerarRelatorio=function"), html.indexOf("var gerarRelatorio=function") + 400000).replace(/\/\*[\s\S]*?\*\//g, "")), true);
+/* ===== v571: e-mail do relatório para todos os integrantes (dados inventados) ===== */
+eq("v571: normaliza vírgula/ponto e vírgula, tira repetido", F.normalizarEmails(" a@exemplo.com; B@exemplo.com , a@EXEMPLO.com\n").texto, "a@exemplo.com, B@exemplo.com");
+eq("v571: e-mail inválido é apontado", F.normalizarEmails("a@exemplo.com, ruim@, sem-arroba").invalidos, ["ruim@", "sem-arroba"]);
+eq("v571: vazio", F.normalizarEmails("").emails, []);
+var famX = [
+  { id: "e1", nome: "Paulo Teste", status: "ativo", sv: ["patrimonio"], patGorila: 1000, grupoFamiliarId: "ge", grupoFamiliarNome: "Família Teste", _ativosImport: [{ tk: "A", posR: 1000 }] },
+  { id: "e2", nome: "Mariana Teste", status: "ativo", sv: ["patrimonio"], patGorila: 3000, grupoFamiliarId: "ge", grupoFamiliarNome: "Família Teste", _ativosImport: [{ tk: "A", posR: 3000 }] },
+  { id: "e3", nome: "Ex", status: "encerrado", sv: ["patrimonio"], patGorila: 1, grupoFamiliarId: "ge" },
+  { id: "e4", nome: "Solo", status: "ativo", sv: ["patrimonio"], patGorila: 5 }
+];
+var famE = [Object.assign({}, famX[0], { email: "paulo@exemplo.com" }), Object.assign({}, famX[1], { email: "mariana@exemplo.com" }), famX[2], famX[3]];
+var vE = F.montarClienteFamilia(famE[1], famE);
+eq("v571: família → e-mail dos dois integrantes", F.emailsRelatorio(vE).texto, "paulo@exemplo.com, mariana@exemplo.com");
+var famE2 = [Object.assign({}, famX[0], { email: "paulo@exemplo.com" }), Object.assign({}, famX[1], { email: "" }), famX[2], famX[3]];
+eq("v571: integrante sem e-mail não quebra", F.emailsRelatorio(F.montarClienteFamilia(famE2[1], famE2)).texto, "paulo@exemplo.com");
+var casalE = Object.assign({}, casalUm, { email: "caio@exemplo.com", conjuge: Object.assign({}, casalUm.conjuge, { email: "luana@exemplo.com" }) });
+eq("v571: casal num cadastro só (com carteira do cônjuge) → titular + cônjuge", F.emailsRelatorio(F.montarClienteCasal(casalE)).texto, "caio@exemplo.com, luana@exemplo.com");
+eq("v571: casal sem carteira do cônjuge → titular + cônjuge", F.emailsRelatorio({ id: "x", nome: "X e Y", tipoCli: "casal", email: "x@exemplo.com", conjuge: { nome: "Y", email: "y@exemplo.com" } }).texto, "x@exemplo.com, y@exemplo.com");
+eq("v571: cliente individual continua só com o e-mail dele", F.emailsRelatorio({ id: "i", nome: "Individual", email: "ind@exemplo.com", conjuge: { email: "nao@exemplo.com" } }).texto, "ind@exemplo.com");
+eq("v571: lista editada pelo consultor tem prioridade", F.emailsRelatorio(Object.assign({}, vE, { emailsRelatorio: "outro@exemplo.com; mariana@exemplo.com" })).texto, "outro@exemplo.com, mariana@exemplo.com");
+eq("v571: edição salva no principal vale no cliente virtual da família", F.emailsRelatorio(F.montarClienteFamilia(famE[1], [famE[0], Object.assign({}, famE[1], { emailsRelatorio: "a@exemplo.com, b@exemplo.com" }), famX[2], famX[3]])).emails.length, 2);
+/* index.html: envio usa a lista, pré-visualização nunca envia, campos aceitam vários e-mails */
+eq("v571 index.html: to_email do relatório mensal = lista de destinatários", /to_email:_dest\.texto/.test(html) && !/to_email:c\.email/.test(html), true);
+eq("v571 index.html: envio confirma mostrando os destinatários", /window\.confirm\("Enviar "\+aprovList\.length/.test(html) && /cvEmailsRel\(x\)/.test(html), true);
+eq("v571 index.html: pré-visualização não chama o EmailJS nem grava", /if\(window\._cvPreview\)return \(typeof window\._cvPreviewEmailStub/.test(html) && /window\._fbDB&&!window\._cvPreview/.test(html) && /_fbDB\|\|window\._cvPreview\|\|!ids/.test(html), true);
+eq("v571 index.html: IR aceita vários e-mails", /_nIR=window\.FamiliaCore/.test(html) && !/<input type="email" value=\{emailDestino\}/.test(html), true);
+eq("v571 index.html: Dash recebe dp (Configurar E-mail e edição dos destinatários)", /<Dash data=\{d\} dp=\{dp\}/.test(html) && /function Dash\(\{data:d,dp,/.test(html), true);
+eq("v571 index.html: cadastro tem e-mail do cônjuge", /E-mail do cônjuge \(recebe o relatório do casal\)/.test(html), true);
 if (falhas) { console.error(falhas + " falha(s)"); process.exit(1); } else console.log("tudo ok");
