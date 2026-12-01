@@ -135,6 +135,8 @@ html[data-theme="light"] table th{color:var(--t2)}
 body.cv-painel-cliente .cv-theme-toggle{display:none!important}
 @keyframes cvSubir{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .cv-sobe{animation:cvSubir .5s ease both}
+/* v565: ponto "ao vivo" */
+.cv-vivo-pulso{animation:cvPulso 1.6s ease-in-out infinite}@keyframes cvPulso{0%,100%{opacity:1}50%{opacity:.35}}
 .cv-barra{height:8px;border-radius:99px;background:#0F766E;transition:width .8s ease}
 /* v551 — tabela de clientes / ações / checklist */
 .cv-cl-table tbody tr{transition:background .15s}
@@ -283,6 +285,9 @@ document.addEventListener("DOMContentLoaded", function() {
 </script>
 <script src="couri-core.js"></script>
 <script src="portal-core.js"></script>
+<script src="cotacoes-core.js"></script>
+<script src="vencimentos-core.js"></script>
+<script src="familia-core.js"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -652,6 +657,32 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
     try{
       /* v548: escala adaptativa — celular ou relatório longo usam 1.2 (mais leve/rápido) em vez de 1.5 */
       var _escalaPdf=(window.innerWidth<768||pageEls.length>14)?1.2:1.5;
+      /* v567 — QUEBRA DE PÁGINA NO LUGAR CERTO (relato do Igor com print: linha do BDIF11 cortada no
+         fim da página e o cabeçalho da tabela repetido POR CIMA do resto dela na página seguinte).
+         Causa: os pontos de corte (bordas de linha/bloco) eram medidos no DOM da tela, mas o
+         html2canvas desenha uma CÓPIA da página num iframe próprio, onde as fontes do relatório
+         (Outfit/JetBrains Mono 700/Cormorant) saem com métricas um pouco diferentes — cada linha da
+         Composição Detalhada ficava ~1,5px mais baixa na imagem do que na medição. Numa tabela de
+         100+ ativos isso acumulava centenas de pixels e o "corte na borda da linha" caía no meio
+         de uma linha. Correção: medir as posições na PRÓPRIA cópia que o html2canvas desenha
+         (onclone), marcando cada elemento com um índice (data-pdfk) antes da captura. Elemento sem
+         medida na cópia (não deveria acontecer) cai na medição da tela, como antes. */
+      var _marcarParaMedirPdf=function(raiz){
+        var todos=raiz.getElementsByTagName("*");
+        for(var mk=0;mk<todos.length;mk++)todos[mk].setAttribute("data-pdfk",String(mk));
+      };
+      var _medirLayoutDaCopia=function(clonedEl){
+        try{
+          var er=clonedEl.getBoundingClientRect();
+          var mapa={};
+          var todos=clonedEl.querySelectorAll("[data-pdfk]");
+          for(var mk=0;mk<todos.length;mk++){
+            var rr=todos[mk].getBoundingClientRect();
+            mapa[todos[mk].getAttribute("data-pdfk")]={t:rr.top-er.top,b:rr.bottom-er.top};
+          }
+          return {w:er.width,h:er.height,mapa:mapa};
+        }catch(_mErr){console.warn("[PDF] Não consegui medir a cópia da página:",_mErr);return null;}
+      };
       ctl.total=pageEls.length;ctl.ping=Date.now();
       for(var pi=0;pi<pageEls.length;pi++){
         if(ctl.abort){ctl.motivo=ctl.motivo||"cancelado";break;}
@@ -673,7 +704,8 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
              das letras em vez do gradiente sutil (reportado com print: capa da proposta e o valor
              "R$ 5.360,00" saindo visualmente quebrados no PDF do e-mail, apesar de saírem perfeitos
              no "Imprimir/Salvar PDF" do navegador e na tela). */
-          canvas=await window.html2canvas(pageEls[pi],{scale:_escalaPdf,useCORS:true,backgroundColor:"#ffffff",onclone:function(_clonedDoc,clonedEl){_forcarTemaClaroParaCaptura(_clonedDoc);_prepararGradienteTextoParaCaptura(clonedEl);_prepararImagensQuebradasParaCaptura(clonedEl);}});
+          var _layoutCopia=null;_marcarParaMedirPdf(pageEls[pi]);
+          canvas=await window.html2canvas(pageEls[pi],{scale:_escalaPdf,useCORS:true,backgroundColor:"#ffffff",onclone:function(_clonedDoc,clonedEl){_forcarTemaClaroParaCaptura(_clonedDoc);_prepararGradienteTextoParaCaptura(clonedEl);_prepararImagensQuebradasParaCaptura(clonedEl);_layoutCopia=_medirLayoutDaCopia(clonedEl);}});
         }catch(_pageErr){
           console.warn("[PDF] Página "+pi+" falhou ao renderizar, pulando:",_pageErr);
           ctl.paginasFalhas=(ctl.paginasFalhas||0)+1;ctl.ultimoErroPagina=String((_pageErr&&_pageErr.message)||_pageErr);
@@ -722,6 +754,20 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
           doc.addImage(canvas.toDataURL("image/jpeg",0.95),"JPEG",0,0,pageW,imgH);
           pagesOk++;
           adicionarLinksClicaveis(pageEls[pi],imgH);
+        }else if(imgH<=pageH*1.1){
+          /* v567: página só um pouco mais alta que uma A4 (até 10%) — ex: Composição Detalhada de
+             carteira curta + rodapé. Antes, o que passava (quase sempre só o rodapé "Courinvest
+             Consultoria em Investimentos" + aviso) virava uma folha extra quase em branco. Agora a
+             página inteira é reduzida levemente pra caber numa A4 só (sem corte nenhum); as faixas
+             laterais que sobram recebem a cor da borda da própria página. */
+          var _kRed=pageH/imgH,_wRed=pageW*_kRed,_xRed=(pageW-_wRed)/2;
+          if(pagesOk>0)doc.addPage([pageW,pageH],"p");
+          try{
+            var _px=canvas.getContext("2d").getImageData(1,Math.floor(canvas.height/2),1,1).data;
+            doc.setFillColor(_px[0],_px[1],_px[2]);doc.rect(0,0,pageW,pageH,"F");
+          }catch(_corErr){}
+          doc.addImage(canvas.toDataURL("image/jpeg",0.95),"JPEG",_xRed,0,_wRed,pageH);
+          pagesOk++;
         }else{
           /* Página de conteúdo mais alta que uma folha A4 (comum em Objetivos com várias metas
              vinculadas, ou Composição Detalhada com muitos ativos). Mede a posição de cada bloco
@@ -738,10 +784,23 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
              sem tabela dentro (raríssimo) ainda cai no fatiamento por pixel fixo, como último
              recurso, só pra esse trecho específico. */
           var pxPorPagina=canvas.width*(pageH/pageW);
-          var elRect=pageEls[pi].getBoundingClientRect();
+          /* v567: posições vêm da cópia desenhada (ver _medirLayoutDaCopia), no mesmo referencial
+             da imagem: topo da página = 0. */
+          var _elRectTela=pageEls[pi].getBoundingClientRect();
+          var _lc=_layoutCopia;
+          var elRect=_lc?{top:0,width:_lc.w}:{top:_elRectTela.top,width:_elRectTela.width};
+          var _rr=function(el){
+            var k=el&&el.getAttribute&&el.getAttribute("data-pdfk");
+            var m=(_lc&&k!=null)?_lc.mapa[k]:null;
+            if(m)return {top:m.t,bottom:m.b,height:m.b-m.t};
+            var r=el&&el.getBoundingClientRect?el.getBoundingClientRect():null;
+            if(!r)return null;
+            var dy=_lc?-_elRectTela.top:0;
+            return {top:r.top+dy,bottom:r.bottom+dy,height:r.height};
+          };
           var scaleFactor=elRect.width>0?(canvas.width/elRect.width):1.5;
           var blocos=Array.prototype.filter.call(pageEls[pi].children,function(el){
-            var r=el.getBoundingClientRect&&el.getBoundingClientRect();
+            var r=_rr(el);
             return r&&r.height>0;
           });
 
@@ -784,7 +843,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
             var i=0;
             while(i<lista.length){
               var bl=lista[i];
-              var r=bl.getBoundingClientRect();
+              var r=_rr(bl);
               var topoPx=(r.top-elRect.top)*scaleFactor;
               var fimPx=(r.bottom-elRect.top)*scaleFactor;
               var headerAltura=estado.headerTopo!=null?Math.max(0,estado.headerFim-estado.headerTopo):0;
@@ -807,7 +866,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                    deixa TODO o resto caber numa página só — ou seja, recua o quanto for preciso
                    (não só o último bloco) pra próxima página sair "cheia" em vez de uma migalha. */
                 var ultimoDaLista=lista[lista.length-1];
-                var ultimoR=ultimoDaLista.getBoundingClientRect();
+                var ultimoR=_rr(ultimoDaLista);
                 var finalListaFimPx=(ultimoR.bottom-elRect.top)*scaleFactor;
                 /* BUG (v406): como "candidatos" cresce em ordem crescente e a condição
                    "(finalListaFimPx-cand)<=pxPorPagina" fica MAIS fácil de satisfazer quanto
@@ -835,7 +894,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                  título da seção que veio logo antes da tabela), em vez de jogar fora esse espaço
                  só pra começar a tabela numa folha em branco. */
               var filhos=Array.prototype.filter.call(bl.children||[],function(el2){
-                var rr=el2.getBoundingClientRect&&el2.getBoundingClientRect();
+                var rr=_rr(el2);
                 return rr&&rr.height>0;
               });
               var tabela=(bl.tagName==="TABLE")?bl:(bl.querySelector?bl.querySelector("table"):null);
@@ -853,7 +912,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                  com bl===tabela (sem irmãos depois pra perder), e o fatiamento por linha roda certo. */
               if(tabela&&tabela.rows&&tabela.rows.length>1&&(bl.tagName==="TABLE"||filhos.length<=1)){
                 var linhas=Array.prototype.slice.call(tabela.rows);
-                var hr=linhas[0].getBoundingClientRect();
+                var hr=_rr(linhas[0]);
                 var headerTopoPx=(hr.top-elRect.top)*scaleFactor;
                 var headerFimPx=(hr.bottom-elRect.top)*scaleFactor;
                 var headerAlturaPx=Math.max(0,headerFimPx-headerTopoPx);
@@ -861,12 +920,24 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                 var curHeaderTopo=estado.headerTopo,curHeaderFim=estado.headerFim;
                 var curEhContinuacao=(estado.headerTopo!=null);
                 for(var li=1;li<linhas.length;li++){
-                  var lr=linhas[li].getBoundingClientRect();
+                  var lr=_rr(linhas[li]);
                   var linhaTopoPx=(lr.top-elRect.top)*scaleFactor;
                   var linhaFimPx=(lr.bottom-elRect.top)*scaleFactor;
                   var hAlt=curEhContinuacao?headerAlturaPx:0;
                   var limiteAtual=curInicio+(pxPorPagina-hAlt);
                   if(linhaFimPx>limiteAtual&&linhaTopoPx>curInicio){
+                    /* v567: não deixa linha de GRUPO (ex: "● Renda Fixa", "↳ LCI · 5 ativos" — linhas
+                       com célula colspan) sozinha no pé da página, separada dos ativos dela: recua o
+                       corte pra antes do(s) título(s) de grupo, que passam pra página seguinte junto. */
+                    var _liCorte=li;
+                    while(_liCorte-1>=1){
+                      var _trAnt=linhas[_liCorte-1];
+                      var _ehGrupo=_trAnt.querySelector&&_trAnt.querySelector("td[colspan],th[colspan]")&&!(_trAnt.classList&&_trAnt.classList.contains("total-row"));
+                      if(!_ehGrupo)break;
+                      var _topoAnt=_rr(_trAnt).top*scaleFactor;
+                      if(_topoAnt<=curInicio+1)break;
+                      _liCorte--;linhaTopoPx=_topoAnt;
+                    }
                     /* Fecha o pedaço atual da tabela na borda desta linha (nunca no meio dela). */
                     segmentos.push({inicio:curInicio,fim:linhaTopoPx,headerTopo:curEhContinuacao?curHeaderTopo:null,headerFim:curEhContinuacao?curHeaderFim:null});
                     curInicio=linhaTopoPx;
@@ -1876,7 +1947,57 @@ const kpisProventos=function(c){
 /* === FEE BASE: patrimônio que entra no cálculo da taxa de gestão ===
    Aplica todas as exclusões configuradas em c.particularidades.fee.
    Retorna {patTotal, exclReserva, exclHolding, exclPrev, valorFixo, base, fee, taxa}. */
+/* v567: FAMÍLIA = UM CLIENTE NA TAXA. As faixas da tabela valem para o patrimônio SOMADO da família (base de cada
+   integrante, já com as exclusões dele, somadas). O modelo de cobrança (tabela, taxa, híbrido…) é o do integrante
+   principal (marcado em Grupo Familiar, ou o de maior patrimônio). Para a cobrança continuar por cadastro, a taxa da
+   família é rateada entre os integrantes com Gestão de Patrimônio, proporcional à base de cada um (centavos exatos,
+   a sobra vai para o maior). Só uso interno: nada disso vai para o cliente (relatório, e-mail, Painel). */
+function cvMembrosFeeFamilia(c){
+  if(!c||!c.grupoFamiliarId||!window.FamiliaCore)return null;
+  var lista=window._cvTodosClientes||((window._courinvestData||{}).cl)||[];
+  var ms=window.FamiliaCore.membrosAtivos(c,lista).filter(window.FamiliaCore.temGP);
+  return ms.length>=2?ms:null;
+}
+var _cvFeeFamCache={lista:null,porGid:{}};
+function cvFeeFamilia(c){
+  var ms=cvMembrosFeeFamilia(c);if(!ms)return null;
+  var lista=window._cvTodosClientes||null;
+  if(_cvFeeFamCache.lista!==lista||!lista){_cvFeeFamCache={lista:lista,porGid:{}};}
+  var gid=c.grupoFamiliarId;
+  if(lista&&_cvFeeFamCache.porGid[gid])return _cvFeeFamCache.porGid[gid];
+  var indiv=ms.map(function(m){return feeBaseIndividual(m)});
+  var bases=indiv.map(function(r){return r.base||0});
+  var baseFam=bases.reduce(function(s,b){return s+b},0);
+  var P=window.FamiliaCore.principal(ms);
+  var rFam=feeBaseIndividual(P,baseFam);
+  /* Taxa "fixa" que na verdade é um degrau da tabela (0,15 / 0,10 gravados pela importação pelo patrimônio INDIVIDUAL):
+     na família vale o degrau do patrimônio SOMADO. Taxa digitada à mão (outro valor) é respeitada. */
+  if(rFam.modoFee==="fixo"){
+    var txP=typeof P.txGestao==="number"?P.txGestao:null;
+    var ehDegrau=txP==null||[0.8,0.083,0.15,0.1,0.175,0.125].some(function(x){return Math.abs(txP-x)<1e-9});
+    if(ehDegrau){var txF=taxaTabelaCliente(P,baseFam)||0;rFam=Object.assign({},rFam,{taxa:txF,fee:baseFam*txF/100,modoFee:"tabela_familia"});}
+  }
+  var partes=window.FamiliaCore.ratear(rFam.fee||0,bases);
+  var somaInd=indiv.reduce(function(s,r){return s+(r.fee||0)},0);
+  var res={gid:gid,nome:window.FamiliaCore.nomeFamilia(ms),principalId:P.id,principalNome:P.nome,baseFam:baseFam,feeFam:rFam.fee||0,taxaFam:rFam.taxa||0,modoFee:rFam.modoFee,feeSeparado:somaInd,
+    patFam:indiv.reduce(function(s,r){return s+(r.patTotal||0)},0),
+    membros:ms.map(function(m,i){return{id:m.id,nome:m.nome,base:bases[i],pct:partes[i].pct,fee:partes[i].valor,feeSeparado:indiv[i].fee||0,ind:indiv[i]}})};
+  if(lista)_cvFeeFamCache.porGid[gid]=res;
+  return res;
+}
 const feeBaseDoCliente=function(c){
+  if(c&&c.grupoFamiliarId&&window.FamiliaCore){
+    var ff=cvFeeFamilia(c);
+    if(ff){
+      if(c._familiaVirtual)return Object.assign({},feeBaseIndividual(window.FamiliaCore.principal(cvMembrosFeeFamilia(c)),ff.baseFam),{patTotal:ff.patFam,base:ff.baseFam,fee:ff.feeFam,taxa:ff.taxaFam,familia:ff});
+      var mm=ff.membros.find(function(x){return x.id===c.id});
+      if(mm)return Object.assign({},mm.ind,{fee:mm.fee,taxa:ff.taxaFam,modoFee:ff.modoFee,familia:ff,feeSeparado:mm.feeSeparado});
+    }
+  }
+  return feeBaseIndividual(c);
+};
+/* baseOverride (v567): calcula a taxa do modelo deste cliente sobre uma base dada (a base somada da família). */
+const feeBaseIndividual=function(c,baseOverride){
   var patTotal=c.patGorila||c.pat||0;
   if(patTotal===0&&c._ativosImport&&c._ativosImport.length>0){
     patTotal=c._ativosImport.reduce(function(s,at){return s+(+at.posR||+at.qtd*+at.pa||0)},0);
@@ -1899,6 +2020,7 @@ const feeBaseDoCliente=function(c){
   var exclInst=(part.excluiInsts&&part.excluiInsts.length)?valorAtivosPorInst(c,part.excluiInsts):0;
   var valorFixo=+(part.valorFixoDeduzir||0)||0;
   var base=Math.max(0,patTotal-exclReserva-exclHolding-exclPrev-exclRF-exclCaixa-exclCripto-exclInst-valorFixo);
+  if(typeof baseOverride==="number")base=baseOverride;
   var taxa=0,fee=0,modoFee="fixo";
   /* v556: HÍBRIDO automático = fee fixo (c.feeFixo) até o limite do cliente (c.txRegressivaThreshold, padrão R$ 200 mil);
      ao atingir, SEMPRE a tabela txGestaoRegressiva (0,15% a.m. até R$ 1 mi, 0,10% acima), sem depender de c.txRegressiva nem de c.txGestao.
@@ -2149,16 +2271,194 @@ const cvFmtDM=function(iso){if(!iso)return "";var p=String(iso).slice(0,10).spli
 const cvFmtDMA=function(iso){if(!iso)return "";var p=String(iso).slice(0,10).split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0].slice(2):iso;};
 /* v561: documento que o cliente pode ler. Só totais, alocação e a sugestão.
    Sem descrição de extrato, sem CPF, sem fee e sem dados de outro cliente. */
+/* v567: cliente virtual da família (soma de todos os integrantes) — relatório mensal único e Painel do Cliente da família.
+   Nunca é gravado. Devolve null se o cliente não estiver numa família com 2+ integrantes ativos. */
+function cvClienteFamilia(c){
+  if(!c||!window.FamiliaCore||c._familiaVirtual)return null;
+  var lista=window._cvTodosClientes||((window._courinvestData||{}).cl)||[];
+  return window.FamiliaCore.montarClienteFamilia(c,lista);
+}
 function cvProjetarPortal(c){
   if(!window.PortalCore||!c)return null;
-  return window.PortalCore.projetarPortal(c,{
+  /* v567: integrante de família vê o painel da FAMÍLIA (patrimônio somado), com o acesso/e-mail/controle financeiro dele */
+  var _fam=cvClienteFamilia(c);
+  if(_fam){
+    var _famInfo=_fam._familia;
+    c=Object.assign({},_fam,{id:c.id,emailAcesso:c.emailAcesso,acessoClienteAtivo:c.acessoClienteAtivo,emailAcessoAnterior:c.emailAcessoAnterior,controleFinanceiro:c.controleFinanceiro});
+    var _docF=window.PortalCore.projetarPortal(c,{patrimonioTotal:cvPatCli(c),rent:cvRendMesCli(c),dadosAte:cvDadosAte(c),atualizadoEm:new Date().toISOString()});
+    if(_docF)_docF.familia={nome:String(_famInfo.nome||"Família").slice(0,80),integrantes:_famInfo.membros.map(function(m){return{nome:String(m.nome||"").split(" ")[0].slice(0,40),total:Math.round((m.pat||0)*100)/100,pct:Math.round((m.pct||0)*1000)/10}})};
+    return cvAnexarPosicoesVivas(_docF,c);
+  }
+  var doc=window.PortalCore.projetarPortal(c,{
     patrimonioTotal:cvPatCli(c),
     rent:cvRendMesCli(c),
     dadosAte:cvDadosAte(c),
     atualizadoEm:new Date().toISOString()
   });
+  return cvAnexarPosicoesVivas(doc,c);
 }
 window.cvProjetarPortal=cvProjetarPortal;
+/* ════════════ v565: CARTEIRA AO VIVO (global, multimercado, cotações com atraso) ════════════
+   Cálculo e busca em cotacoes-core.js (fontes grátis, sem chave). Total = saldo do Gorila + delta dos ativos cotados.
+   O painel recebe só as posições (nome, quantidade, preço e posição do Gorila). Nunca taxa ou fee da Courinvest. */
+function cvAnexarPosicoesVivas(doc,c){
+  if(!doc||!c||!window.CvCotacoes)return doc;
+  try{doc.posicoesVivas=window.CvCotacoes.posicoesParaPortal(c._ativosImport||[]);}catch(e){console.warn("[Cotações]",e);}
+  return doc;
+}
+function useCvPatrimonioVivo(posicoes,total,dadosAte){
+  const[cot,sCot]=useState(null);
+  const[tick,sTick]=useState(0);
+  var ok=!!(posicoes&&posicoes.itens&&posicoes.itens.length&&window.CvCotacoes);
+  var chave=ok?JSON.stringify(posicoes.itens.map(function(i){return (i.s||i.n)+":"+i.q;})):"";
+  useEffect(function(){
+    if(!ok)return;
+    var parar=window.CvCotacoes.assinar(posicoes,function(c){sCot(Object.assign({},c));});
+    var t=setInterval(function(){sTick(function(x){return x+1;});},30000);
+    return function(){parar();clearInterval(t);};
+  },[chave]);
+  return React.useMemo(function(){
+    if(!ok)return null;
+    var agora=Date.now();
+    var r=window.CvCotacoes.calcularVivo(posicoes,cot||{},total||0,{dadosAte:dadosAte||null,agora:agora});
+    r.carregando=!cot;
+    r.atualizadoEm=cot?cot.atualizadoEm:null;
+    r.textos=cot?window.CvCotacoes.textos(r,cot.atualizadoEm,agora):null;
+    return r;
+  },[cot,total,dadosAte,chave,tick]);
+}
+var CV_PAL_CLARO={card:"#fff",t1:"#111827",t2:"#374151",t3:"#6B7280",bdr:"#F3F4F6",suave:"#F9FAFB",acc:"#0F766E",verde:"#15803D",verdeF:"#ECFDF5",verm:"#B91C1C",vermF:"#FEF2F2",ambar:"#B45309",ambarF:"#FFFBEB",azul:"#0369A1",azulF:"#EFF6FF"};
+function cvPalHub(){return {card:T.card,t1:T.t1,t2:T.t2,t3:T.t3,bdr:T.bdr,suave:T.bg2,acc:T.gold,verde:T.green,verdeF:"rgba(34,197,94,0.12)",verm:T.red,vermF:"rgba(239,68,68,0.12)",ambar:T.orange,ambarF:"rgba(245,158,11,0.12)",azul:"#0369A1",azulF:"rgba(3,105,161,0.10)"};}
+var CV_CORES_GRUPO=["#0F766E","#0369A1","#7C3AED","#B45309","#BE123C","#4B5563","#0891B2","#65A30D","#9333EA","#CA8A04"];
+/* Linha "hoje" + rodapé + renda fixa. money() respeita o "Ocultar valores" do painel. */
+function CvLinhaVivo({vivo,money,dadosAte,pal}){
+  if(!vivo)return null;
+  var P=pal||CV_PAL_CLARO;var CC=window.CvCotacoes;var tx=vivo.textos;
+  var dm=dadosAte?String(dadosAte).slice(0,10).split("-").reverse().slice(0,2).join("/"):"";
+  return <div className="cv-vivo" style={{marginTop:10,display:"flex",flexDirection:"column",gap:5}}>
+    {tx&&<div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+      <span className="cv-vivo-hoje" style={{padding:"4px 10px",borderRadius:999,background:tx.positivo?P.verdeF:P.vermF,color:tx.positivo?P.verde:P.verm,fontWeight:800,fontSize:13}}>{tx.rotulo}: {(vivo.hoje>=0?"+":"−")+money(Math.abs(vivo.hoje))+" ("+CC.fmtPct(vivo.hojePct)+")"}</span>
+      {vivo.aberto&&<span title="Algum mercado aberto agora" style={{display:"inline-flex",alignItems:"center",gap:5,fontSize:11,fontWeight:800,color:P.verde}}><span className="cv-vivo-pulso" style={{width:7,height:7,borderRadius:99,background:P.verde}}/>AO VIVO</span>}
+    </div>}
+    {tx&&<div style={{fontSize:12,color:P.t3}}>{tx.rodape}</div>}
+    {vivo.carregando&&<div style={{fontSize:12,color:P.t3}}>Buscando cotações…</div>}
+    {!vivo.carregando&&!vivo.temCotacao&&vivo.cotaveis>0&&<div style={{fontSize:12,color:P.ambar}}>Cotações indisponíveis agora. Mostrando os valores do último fechamento da carteira.</div>}
+    {vivo.rf&&vivo.rf.valor>0&&<div style={{fontSize:12,color:P.t3,lineHeight:1.45}}>Renda fixa, fundos e caixa ({money(vivo.rf.valor)}): valores do dia útil anterior (D-1){dm?", posição de "+dm:""}{vivo.rf.diaEstimado>0?" · rendimento estimado de +"+money(vivo.rf.diaEstimado)+" por dia útil (pelo CDI)":""}</div>}
+  </div>;
+}
+var CV_STATUS={aovivo:{l:"Ao vivo",k:"verde"},fechado:{l:"Fechamento",k:"azul"},diario:{l:"D-1",k:"cinza"},estimado:{l:"D-1 + estimado",k:"ambar"}};
+/* Visão consolidada: total em reais, quebra por classe, país, moeda e instituição, variação do dia por posição. */
+function CvCarteiraAoVivo({vivo,money,pal,largo,consultor}){
+  const[vista,sVista]=useState("classe");
+  const[aberto,sAberto]=useState("");
+  if(!vivo||!vivo.itens||!vivo.itens.length)return null;
+  var P=pal||CV_PAL_CLARO;var CC=window.CvCotacoes;
+  var grupos=(vivo.grupos&&vivo.grupos[vista])||[];
+  var VISTAS=[{k:"classe",l:"Classe"},{k:"pais",l:"País"},{k:"moeda",l:"Moeda"},{k:"instituicao",l:"Instituição"}];
+  var cor=function(i){return CV_CORES_GRUPO[i%CV_CORES_GRUPO.length];};
+  var sinal=function(v){return (v>=0?"+":"−")+money(Math.abs(v));};
+  var corV=function(v){return v>0.004?P.verde:v<-0.004?P.verm:P.t3;};
+  var selo=function(st){var s=CV_STATUS[st]||CV_STATUS.diario;var bg={verde:P.verdeF,azul:P.azulF,ambar:P.ambarF,cinza:P.suave}[s.k];var fg={verde:P.verde,azul:P.azul,ambar:P.ambar,cinza:P.t3}[s.k];return <span style={{fontSize:10,fontWeight:800,padding:"2px 7px",borderRadius:99,background:bg,color:fg,whiteSpace:"nowrap"}}>{s.l}</span>;};
+  var nVivo=vivo.itens.filter(function(x){return x.status==="aovivo"||x.status==="fechado";}).length;
+  var resumo=[
+    {l:"Total em reais",v:money(vivo.total)},
+    {l:vivo.aberto?"Hoje":"Último pregão",v:vivo.temCotacao?sinal(vivo.hoje):"—",sub:vivo.temCotacao?CC.fmtPct(vivo.hojePct):"",c:vivo.temCotacao?corV(vivo.hoje):P.t3},
+    {l:"Cotado em mercado ("+nVivo+")",v:money(vivo.valorVivo)},
+    {l:"Diário · D-1",v:money(vivo.valorDiario)}
+  ];
+  return <div id="cv-carteira-vivo">
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+      <div>
+        <div style={{fontSize:16,fontWeight:800,color:P.t1}}>Sua carteira ao vivo</div>
+        <div style={{fontSize:12,color:P.t3,marginTop:2}}>{vivo.textos?vivo.textos.quando.replace(/^a/,"A"):vivo.carregando?"Buscando cotações…":"Valores do último fechamento da carteira"}{vivo.textos?" · atraso de até 15 min":""}</div>
+      </div>
+      <div role="tablist" style={{display:"flex",gap:4,background:P.suave,borderRadius:999,padding:3,flexWrap:"wrap"}}>
+        {VISTAS.map(function(o){var on=vista===o.k;return <button key={o.k} id={"cv-cv-"+o.k} role="tab" aria-selected={on} type="button" onClick={function(){sVista(o.k);sAberto("");}} style={{border:"none",borderRadius:999,padding:"6px 12px",fontSize:12,fontWeight:800,cursor:"pointer",background:on?P.card:"transparent",color:on?P.acc:P.t3,boxShadow:on?"0 1px 3px rgba(0,0,0,.08)":"none"}}>{o.l}</button>;})}
+      </div>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:largo?"repeat(4,1fr)":"repeat(2,1fr)",gap:8,margin:"12px 0"}}>
+      {resumo.map(function(m){return <div key={m.l} style={{background:P.suave,borderRadius:14,padding:"10px 12px",minWidth:0}}>
+        <div style={{fontSize:11,color:P.t3,fontWeight:700}}>{m.l}</div>
+        <div style={{fontSize:largo?16:14,fontWeight:800,color:m.c||P.t1,marginTop:3,fontFamily:"'JetBrains Mono',monospace",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{m.v}</div>
+        {m.sub&&<div style={{fontSize:11,fontWeight:700,color:m.c||P.t3,marginTop:1}}>{m.sub}</div>}
+      </div>;})}
+    </div>
+    <div style={{display:"flex",height:12,borderRadius:99,overflow:"hidden",background:P.bdr}}>
+      {grupos.map(function(g,i){return <div key={g.nome} title={g.nome+" "+g.pct+"%"} style={{width:g.pct+"%",background:cor(i)}}/>;})}
+    </div>
+    <div style={{marginTop:6}}>
+      {grupos.map(function(g,i){
+        var ab=aberto===g.nome;
+        return <div key={g.nome} style={{borderBottom:"1px solid "+P.bdr}}>
+          <button type="button" aria-expanded={ab} onClick={function(){sAberto(ab?"":g.nome);}} style={{display:"flex",width:"100%",justifyContent:"space-between",alignItems:"center",gap:8,background:"transparent",border:"none",padding:"11px 0",cursor:"pointer",font:"inherit",color:P.t1,textAlign:"left"}}>
+            <span style={{minWidth:0}}>
+              <span style={{display:"block",fontSize:14,fontWeight:800}}><span style={{display:"inline-block",width:9,height:9,borderRadius:99,background:cor(i),marginRight:7}}/>{g.nome}</span>
+              <span style={{display:"block",fontSize:12,color:P.t3,marginTop:2,marginLeft:16}}>{g.qtd} {g.qtd>1?"posições":"posição"} · {String(g.pct).replace(".",",")}%</span>
+            </span>
+            <span style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
+              <span style={{textAlign:"right"}}>
+                <span style={{display:"block",fontSize:14,fontWeight:800,fontFamily:"'JetBrains Mono',monospace"}}>{money(g.valor)}</span>
+                {Math.abs(g.hoje)>0.004&&<span style={{display:"block",fontSize:11,fontWeight:700,color:corV(g.hoje)}}>{sinal(g.hoje)} ({CC.fmtPct(g.hojePct)})</span>}
+              </span>
+              <span aria-hidden="true" style={{fontSize:11,color:P.t3,transform:ab?"rotate(180deg)":"none",transition:"transform .2s"}}>▼</span>
+            </span>
+          </button>
+          {ab&&<div className="cv-sobe" style={{padding:"2px 10px 8px",margin:"0 0 10px",background:P.suave,borderRadius:14}}>
+            {g.itens.map(function(x,j){
+              var det=x.precoOrig!=null?(x.q.toLocaleString("pt-BR",{maximumFractionDigits:x.q<10?4:0})+" × "+CC.fmtMoeda(x.precoOrig,x.moedaCot)):x.status==="estimado"&&x.diaEstimado>0?"rende cerca de +"+money(x.diaEstimado)+"/dia útil":"";
+              return <div key={j} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"9px 0",borderBottom:j<g.itens.length-1?"1px solid "+P.bdr:"none"}}>
+                <span style={{minWidth:0}}>
+                  <span style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}><span style={{fontSize:13,fontWeight:700,color:P.t1}}>{x.tk&&x.tk!==x.n?x.tk:x.n}</span>{selo(x.status)}</span>
+                  <span style={{display:"block",fontSize:11,color:P.t3,marginTop:2}}>{x.tk&&x.tk!==x.n?x.n+" · ":""}{vista!=="classe"?x.cl+" · ":""}{vista!=="pais"?x.pais+" · ":""}{vista!=="instituicao"?x.inst:""}</span>
+                  {det&&<span style={{display:"block",fontSize:11,color:P.t3,marginTop:1}}>{det}</span>}
+                </span>
+                <span style={{textAlign:"right",flexShrink:0}}>
+                  <span style={{display:"block",fontSize:13,fontWeight:800,fontFamily:"'JetBrains Mono',monospace",color:P.t1}}>{money(x.vivo)}</span>
+                  {(x.status==="aovivo"||x.status==="fechado")&&<span style={{display:"block",fontSize:11,fontWeight:700,color:corV(x.hoje)}}>{sinal(x.hoje)} ({CC.fmtPct(x.pct)})</span>}
+                </span>
+              </div>;
+            })}
+          </div>}
+        </div>;
+      })}
+    </div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:10,fontSize:11,color:P.t3}}>
+      {selo("aovivo")}<span>mercado aberto, até 15 min de atraso</span>
+      {selo("fechado")}<span>último fechamento</span>
+      {selo("diario")}<span>valor do dia útil anterior</span>
+      {selo("estimado")}<span>D-1 com rendimento do dia estimado</span>
+    </div>
+    <div style={{fontSize:11,color:P.t3,marginTop:6,lineHeight:1.45}}>Valores em outras moedas convertidos para reais pelo câmbio do momento. Valores informativos: o valor oficial é o da instituição onde o investimento está.</div>
+    {consultor&&vivo.problemas.length>0&&<div style={{marginTop:8,fontSize:11,color:P.ambar,lineHeight:1.5}}>Só para você: ficaram com o valor do Gorila {vivo.problemas.map(function(p){return p.tk+" ("+p.motivo+")";}).join(", ")}.</div>}
+  </div>;
+}
+/* Ficha do cliente no Hub: o mesmo painel, com o que ficou de fora e por quê. */
+function CvPatrimonioVivoHub({cliente,isMob}){
+  var c=cliente||{};
+  var posicoes=React.useMemo(function(){return window.CvCotacoes?window.CvCotacoes.posicoesParaPortal(c._ativosImport||[]):null;},[c._ativosImport]);
+  var total=cvPatCli(c);
+  var dadosAte=(cvDadosAte(c)||{}).iso||null;
+  var vivo=useCvPatrimonioVivo(posicoes,total,dadosAte);
+  if(!vivo||!vivo.cotaveis)return null;
+  var P=cvPalHub();
+  var dm=dadosAte?String(dadosAte).slice(0,10).split("-").reverse().slice(0,2).join("/"):"";
+  return <Cd style={{padding:16}} hov={false}>
+    <div id="cv-hub-vivo" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,flexWrap:"wrap",marginBottom:12}}>
+      <div style={{minWidth:0}}>
+        <div style={{fontSize:9,color:T.t3,fontWeight:600,letterSpacing:.5}}>PATRIMÔNIO AO VIVO · TODOS OS MERCADOS</div>
+        <div style={{fontSize:isMob?22:26,fontWeight:800,color:T.gold,marginTop:4,fontFamily:"'JetBrains Mono'"}}>{fm(vivo.total)}</div>
+        <CvLinhaVivo vivo={vivo} money={fm} dadosAte={dadosAte} pal={P}/>
+      </div>
+      {vivo.temCotacao&&<div style={{fontSize:11,color:T.t2,lineHeight:1.6,textAlign:isMob?"left":"right"}}>
+        <div>Gorila{dm?" ("+dm+")":""}: {fm(vivo.totalGorila)}</div>
+        <div>Desde a carteira: <span style={{color:vivo.delta>=0?T.green:T.red,fontWeight:700}}>{vivo.delta>=0?"+":"−"}{fm(Math.abs(vivo.delta))}</span></div>
+        <div>{vivo.cotados} de {vivo.cotaveis} ativos cotados · fontes: {Object.keys(vivo.fontes).join(", ")}</div>
+      </div>}
+    </div>
+    <CvCarteiraAoVivo vivo={vivo} money={fm} pal={P} largo={!isMob} consultor/>
+  </Cd>;
+}
+/* ════════════ FIM v565 ════════════ */
 /* Checklist "Próximas Ações": concluído persiste em localStorage por cliente+item. A chave ignora números
    (ex.: "sem contato há 95 dias" e "há 96 dias" = mesmo item), pra não "desconcluir" sozinho a cada dia. */
 const cvAcaoKey=function(cid,ti){return "cv_acao_done:"+cid+":"+String(ti||"").replace(/[0-9][0-9.,]*/g,"#").replace(/\s+/g," ").trim().slice(0,90);};
@@ -2963,10 +3263,13 @@ function gerarNotificacoesReais(d){
     if(!c.sv||!c.sv.includes("patrimonio"))return;
     var ativos=c._ativosImport||[];
     ativos.forEach(function(a){
-      if(!a.venc)return;
-      var dVenc=new Date(a.venc);
+      /* v566: mesma data da aba Vencimentos (planilha, nome ou digitada) e conta de dias por calendário */
+      if(a._liquidado||!(a.posR>0)||RF_TYPES_VENC.indexOf(a.tp)<0)return;
+      var _rvN=null;try{_rvN=resolveVencAtivo(c,a)}catch(e){}
+      if(!_rvN)return;
+      var dVenc=new Date(_rvN.iso+"T12:00:00");
       if(isNaN(dVenc.getTime()))return;
-      var dias=diasEntre(hoje,dVenc);
+      var dias=diasAteVenc(_rvN.iso);
       if(dias<0||dias>90)return; 
       var nomeAt=a.nm||a.tk||"Ativo";
       var primeiroNome=String(c.nome||"").split(" ")[0];
@@ -3789,12 +4092,16 @@ function Dash({data:d,onSel:os,goTo}){
   const ehPeriodoRelatorio=diasNoMes<=3;
 
   /* Clientes com GP que têm dados para gerar relatório */
-  const clRelatorio=(d.cl||[]).filter(function(c){
-    var ativo=c.status!=="encerrado"&&c.status!=="inativo";
-    var temGP=c.sv&&c.sv.includes("patrimonio");
-    var temFin=c.sv&&c.sv.includes("planejamento");
-    return ativo&&(temGP||temFin);
-  });
+  const clRelatorio=(function(){
+    var base=(d.cl||[]).filter(function(c){
+      var ativo=c.status!=="encerrado"&&c.status!=="inativo";
+      var temGP=c.sv&&c.sv.includes("patrimonio");
+      var temFin=c.sv&&c.sv.includes("planejamento");
+      return ativo&&(temGP||temFin);
+    });
+    /* v567: família = UM relatório (cliente virtual com o patrimônio somado); integrantes não recebem relatório separado */
+    return window.FamiliaCore?window.FamiliaCore.colapsarParaRelatorio(base,d.cl):base;
+  })();
 
   const MES_NOMES=["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
   /* Mês de referência = mês anterior */
@@ -4994,7 +5301,7 @@ function Dash({data:d,onSel:os,goTo}){
               {l:"Rendimento Médio",v:ar!==null?((parseFloat(ar)>=0?"+":"")+ar+"% a.m."):"—",c:ar!==null&&parseFloat(ar)>=0?T.green:(ar!==null?T.red:T.t3),tip:ar===null?"Importe o relatório Gorila em pelo menos 1 cliente":(rentUltMes.length+"/"+cl.length+" clientes c/ dado mensal")},
               {l:"Retenção (12m)",v:retencao!==null?retencao.toFixed(0)+"%":"—",c:retencao===null?T.t3:(retencao>=90?T.green:retencao>=75?T.orange:T.red),tip:retencao===null?"Sem clientes encerrados registrados":(clAtivos.length+" ativos / "+clEncerrados12m.length+" encerrados 12m")},
               {l:"Captação Líquida (12m)",v:temDadosCaptacao?fmAuto(captacaoLiquida):"—",c:temDadosCaptacao?(captacaoLiquida>=0?T.green:T.red):T.t3,tip:temDadosCaptacao?("+"+fmAuto(captadoBruto)+" / -"+fmAuto(perdidoBruto)):"Defina data de captação"},
-              {l:"Clientes c/ Patrimônio",v:String(cl.filter(function(c){return (c.patGorila||c.pat||0)>0}).length)+"/"+cl.length,c:T.gold,tip:"Clique para ver detalhes",onClick:function(){sShowCarteiras(true)}},
+              {l:"Clientes c/ Patrimônio",v:(window.FamiliaCore?String(window.FamiliaCore.contarClientes(cl.filter(function(c){return (c.patGorila||c.pat||0)>0})))+"/"+window.FamiliaCore.contarClientes(cl):String(cl.filter(function(c){return (c.patGorila||c.pat||0)>0}).length)+"/"+cl.length),c:T.gold,tip:"Clique para ver detalhes · família conta como 1 cliente",onClick:function(){sShowCarteiras(true)}},
             ].map((k,i)=>(
               <Cd key={i} style={{padding:isMob?"10px 12px":"12px 14px",cursor:k.onClick?"pointer":"default"}} hov={!!k.onClick} title={k.tip||""} onClick={k.onClick||null}>
                 <div style={{fontSize:isMob?7:8,color:T.t3,fontWeight:600,letterSpacing:.8,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{k.l.toUpperCase()}</div>
@@ -5418,7 +5725,7 @@ function Dash({data:d,onSel:os,goTo}){
             if(!_rv)return;
             var d=new Date(_rv.iso+"T12:00:00");
             if(isNaN(d.getTime()))return;
-            var dias=Math.ceil((d-hoje)/86400000);
+            var dias=diasAteVenc(_rv.iso);
             if(dias>=0&&dias<=90){
               vencProximos.push({cliente:c.nome,clId:c.id,ativo:a.tk||a.nm,tipo:a.tp,valor:a.posR||0,venc:d,dias:dias,inst:a.inst});
             }
@@ -6299,7 +6606,7 @@ function rebCarteira(c,esc){
     var rgm=(c&&c.rebal&&c.rebal.regrupar)||{},keyA=(String(a.tk||"").trim()?String(a.tk).trim().toUpperCase()+"|":chaveVencAtivo(a)),ov=rgm[chaveVencAtivo(a)]||rgm[keyA];
     if(ov){var go=String(ov).split(":");cl=go[0];sb=(cl==="rv"||cl==="ext")?(go[1]||"outros"):null;ix=cl==="rf"?{id:go[1]||"out",est:false}:null}
     var rv=null;try{rv=resolveVencAtivo(c,a)}catch(e){}
-    var dias=null;if(rv&&rv.iso){dias=Math.ceil((new Date(rv.iso+"T12:00:00")-hoje)/86400000)}
+    var dias=null;if(rv&&rv.iso){dias=diasAteVenc(rv.iso)}
     var pm=(+a.qtd>0&&+a.pm>0)?(+a.qtd)*(+a.pm):0;
     var liq=rebLiquidez(a,dias);
     var sufC=a._dono==="C"?"#C":"";
@@ -8985,22 +9292,35 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
 
   /* === v539 — IMPORTADOR DO "RELATÓRIO MENSAL DE INVESTIMENTOS" (PDF da Courinvest, por titular/casal) === */
   var rmvPrim=function(n){return gcNormNome(n).split(" ")[0]||""};
+  /* v567: outros integrantes do Grupo Familiar do cliente escolhido (cada um recebe a própria carteira) */
+  var rmvOutrosMembros=function(c){return c&&c.grupoFamiliarId?(d.cl||[]).filter(function(x){return x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId&&x.status!=="encerrado"}):[]};
   var rmvMapaPadrao=function(rel,c){
     var m={},usadoT=false,usadoC=false;
     var pT=c?rmvPrim(c.nome):"",pC=c&&c.conjuge?rmvPrim(c.conjuge.nome):"";
     rel.titulares.forEach(function(t){var p=rmvPrim(t.nome);if(c&&p&&p===pT&&!usadoT){m[t.nome]="titular";usadoT=true}else if(c&&p&&p===pC&&pC&&!usadoC){m[t.nome]="conjuge";usadoC=true}});
+    var outros=rmvOutrosMembros(c);
+    if(outros.length&&window.FamiliaCore){var cm=window.FamiliaCore.casarTitulares(rel.titulares.filter(function(t){return !m[t.nome]}),outros);Object.keys(cm).forEach(function(k){m[k]="m:"+cm[k]})}
     rel.titulares.forEach(function(t){
       if(m[t.nome])return;
-      if(!usadoT){m[t.nome]="titular";usadoT=true}else if(!usadoC){m[t.nome]="conjuge";usadoC=true}else m[t.nome]="nao";
+      /* v567: em família sem cônjuge cadastrado, carteira que não casou com ninguém fica "Não importar" (escolha manual) */
+      if(!usadoT){m[t.nome]="titular";usadoT=true}else if(!usadoC&&!(outros.length&&!(c&&c.conjuge))){m[t.nome]="conjuge";usadoC=true}else m[t.nome]="nao";
     });
     return m;
   };
   var rmvAcharCliente=function(rel){
+    var FC=window.FamiliaCore,soft=function(n){return FC?FC.primeiroNome(n):rmvPrim(n)};
     var achados=(d.cl||[]).filter(function(c){
       if(c.status==="encerrado")return false;
-      var nomes=[c.nome].concat(c.conjuge?[c.conjuge.nome]:[]).concat((c.integrantes||[]).map(function(i){return i&&i.nome})).filter(Boolean).map(rmvPrim);
-      return rel.titulares.length>0&&rel.titulares.every(function(t){return nomes.indexOf(rmvPrim(t.nome))>=0})&&(c.tipoCli==="casal"||c.tipoCli==="familia"||!!c.conjuge||rel.titulares.length===1);
+      var pessoas=[c].concat(rmvOutrosMembros(c));
+      var nomes=[];pessoas.forEach(function(x){nomes=nomes.concat([x.nome]).concat(x.conjuge?[x.conjuge.nome]:[]).concat((x.integrantes||[]).map(function(i){return i&&i.nome}))});
+      nomes=nomes.filter(Boolean).map(soft);
+      return rel.titulares.length>0&&rel.titulares.every(function(t){return nomes.indexOf(soft(t.nome))>=0})&&(c.tipoCli==="casal"||c.tipoCli==="familia"||!!c.conjuge||!!c.grupoFamiliarId||rel.titulares.length===1);
     });
+    /* v567: vários integrantes da mesma família casam — fica com o do primeiro titular do relatório */
+    if(achados.length>1&&achados.every(function(c){return c.grupoFamiliarId&&c.grupoFamiliarId===achados[0].grupoFamiliarId})){
+      var p0=soft(rel.titulares[0].nome);
+      return achados.find(function(c){return soft(c.nome)===p0})||achados[0];
+    }
     return achados.length===1?achados[0]:null;
   };
   var abrirRelMensal=function(file,paginas){
@@ -9016,11 +9336,13 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
     var existing=novo?null:(d.cl||[]).find(function(c){return c.id===rmvPreview.clienteId});
     if(!novo&&!existing){sGMsg("⚠ Selecione o cliente antes de confirmar");return}
     var tit=rel.titulares.find(function(t){return mapa[t.nome]==="titular"}),con=rel.titulares.find(function(t){return mapa[t.nome]==="conjuge"});
-    if(!tit&&!con){sGMsg("⚠ Escolha pelo menos uma carteira para importar (titular ou cônjuge)");return}
+    var paraMembros=existing?rel.titulares.filter(function(t){return /^m:/.test(mapa[t.nome]||"")}).map(function(t){return{t:t,c:(d.cl||[]).find(function(x){return x.id===mapa[t.nome].slice(2)})}}).filter(function(x){return x.c}):[];
+    if(!tit&&!con&&!paraMembros.length){sGMsg("⚠ Escolha pelo menos uma carteira para importar (titular, cônjuge ou outro integrante da família)");return}
     var aT=tit?rmvMontarAtivos(tit):null,aC=con?rmvMontarAtivos(con):null;
     var temExt=function(arr){return(arr||[]).some(function(a){return["etf_int","etf_eu","reit","stock_us","bond_intl","fundo_mm_intl"].indexOf(a.tp)>=0})};
     var meta={arquivo:rmvPreview.fileName,importadoEm:Date.now(),periodoIni:rel.periodoIni,periodoFim:rel.periodoFim,parcial:rel.parcial,capa:rel.capa,patrimonioDeclarado:rel.patrimonio,
       titulares:rel.titulares.map(function(t){return{nome:t.nome,papel:mapa[t.nome],n:t.posicoes.length,total:t.soma,resultado:t.resultado,rent:t.rent,eventosTotal:t.eventosTotal}}),avisos:rel.avisos};
+    var msgMembros=[];
     var remap=function(objs,antigos,novos){
       if(!objs||!objs.length||!antigos||!antigos.length||!novos||!novos.length)return objs;
       var mp={};antigos.forEach(function(aOld){var nn=String(aOld.nm||"").trim().toLowerCase();if(!nn)return;var mt=novos.find(function(aNew){return String(aNew.nm||"").trim().toLowerCase()===nn});if(mt&&mt.tk!==aOld.tk)mp[aOld.tk]=mt.tk});
@@ -9028,7 +9350,18 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       return objs.map(function(o){if(!o.ativosVinculados||!o.ativosVinculados.length)return o;return Object.assign({},o,{ativosVinculados:o.ativosVinculados.map(function(t){return mp[t]||t})})});
     };
     var msgFim="";
-    if(existing){
+    /* v567: cada outro integrante da família recebe a própria carteira, com backup como no titular */
+    paraMembros.forEach(function(pm){
+      var mc=pm.c,t=pm.t,aM=rmvMontarAtivos(t);
+      var bk={timestamp:Date.now(),data:(function(){var cc=Object.assign({},mc);delete cc._backupAntesImport;return cc})(),stats:{proventos:(mc.proventos||[]).length,notasFiscais:(mc.notasFiscais||[]).length,interacoes:(mc.interacoes||[]).length,objetivos:(mc.objetivos||[]).length,ativos:(mc._ativosImport||[]).length}};
+      var upM={id:mc.id,_relMensal:Object.assign({},meta,{viaFamilia:existing.id}),_backupAntesImport:bk,objetivos:remap(mc.objetivos||[],mc._ativosImport,aM),_ativosImport:aM,_ativosTs:Date.now(),pat:t.soma,patGorila:t.soma,_gorilaRent:rmvMontarGorilaRent(rel,t),_patrimonioEFG:0,txGestao:txGestaoImport(mc,t.soma,null)};
+      if(temExt(aM))upM.investExterior=true;
+      dp({t:"UC",p:upM});
+      msgMembros.push(mc.nome);
+    });
+    if(existing&&!tit&&!con){
+      msgFim=msgMembros.join(", ")+" atualizado(s)";
+    }else if(existing){
       var backup={timestamp:Date.now(),data:(function(){var cc=Object.assign({},existing);delete cc._backupAntesImport;return cc})(),stats:{proventos:(existing.proventos||[]).length,notasFiscais:(existing.notasFiscais||[]).length,interacoes:(existing.interacoes||[]).length,objetivos:(existing.objetivos||[]).length,ativos:((existing._ativosImport||[]).length)+(((existing.conjuge||{})._ativosImport||[]).length)}};
       var up={id:existing.id,_relMensal:meta,_backupAntesImport:backup};
       var objs=existing.objetivos||[];
@@ -9047,7 +9380,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       var patTot=(tit?tit.soma:(existing.patGorila||existing.pat||0))+(con?con.soma:((existing.conjuge&&existing.conjuge.patGorila)||0));
       up.txGestao=txGestaoImport(existing,patTot,null);
       dp({t:"UC",p:up});
-      msgFim=existing.nome+" atualizado";
+      msgFim=[existing.nome].concat(msgMembros).join(", ")+(msgMembros.length?" atualizados":" atualizado");
     }else{
       var hoje=new Date().toISOString().split("T")[0];
       var nome=(rmvPreview.nomeNovo||"").trim()||(tit||con).nome;
@@ -9061,7 +9394,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       dp({t:"RC",p:newC});
       msgFim=nome+" criado";
     }
-    sGMsg("✅ "+msgFim+" via Relatório Mensal • "+((aT||[]).length+(aC||[]).length)+" ativos"+(rel.avisos.length?" • ⚠ "+rel.avisos.length+" aviso(s) de conferência":""));
+    sGMsg("✅ "+msgFim+" via Relatório Mensal • "+((aT||[]).length+(aC||[]).length+paraMembros.reduce(function(s,pm){return s+pm.t.posicoes.length},0))+" ativos"+(rel.avisos.length?" • ⚠ "+rel.avisos.length+" aviso(s) de conferência":""));
     sRmvPreview(null);
     setTimeout(function(){sGMsg("")},7000);
   };
@@ -9714,7 +10047,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
     try{var vv=coletarVencimentosRF(d.cl);(vv||[]).forEach(function(v){if(v&&v.clienteId&&typeof v.dias==="number"&&v.dias>=0&&v.dias<=30)m[v.clienteId]=(m[v.clienteId]||0)+1});}catch(e){console.warn("[v551] vencimentos",e)}
     return m;
   },[d.cl]);
-  const linhas=React.useMemo(function(){
+  const linhasCli=React.useMemo(function(){
     return fl.map(function(c){
       var gp=Array.isArray(c.sv)&&c.sv.includes("patrimonio");
       var dados=gp?cvDadosAte(c):{iso:null,fonte:null,status:"na"};
@@ -9723,6 +10056,9 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       return {c:c,gp:gp,tipos:cvTiposCli(c),pat:gp?cvPatCli(c):0,fee:gp?0:feeMensalBRL(c),rend:gp?cvRendMesCli(c):null,dados:dados,semInter:its.length===0,nVenc:venc30PorCli[c.id]||0,acao:acoes[0]||null,nAcoes:acoes.length};
     });
   },[fl,itsPorCli,venc30PorCli]);
+  /* v567: integrantes do mesmo Grupo Familiar viram uma linha só (cada cadastro continua existindo) */
+  const linhas=React.useMemo(function(){return window.FamiliaCore?window.FamiliaCore.agruparLinhas(linhasCli):linhasCli;},[linhasCli]);
+  const[famAberta,sFamAberta]=useState({});
   const nChip={desat:linhas.filter(function(l){return l.gp&&(l.dados.status==="amber"||l.dados.status==="red"||l.dados.status==="none")}).length,seminter:linhas.filter(function(l){return l.semInter}).length,venc:linhas.filter(function(l){return l.nVenc>0}).length};
   const linhasF=linhas.filter(function(l){
     if(chipF==="desat")return l.gp&&(l.dados.status==="amber"||l.dados.status==="red"||l.dados.status==="none");
@@ -10120,16 +10456,17 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
                   <div style={{fontSize:10,color:T.orange,marginBottom:4}}>Nenhum cliente casou com os nomes do relatório — será criado um cadastro novo. Nome do cliente (titular):</div>
                   <input value={rmvPreview.nomeNovo} onChange={function(e){upd("nomeNovo",e.target.value)}} style={{...inpS,width:"100%"}}/>
                 </div>}
-                {existente&&<div style={{fontSize:10,color:T.t3,marginTop:6}}>As carteiras escolhidas abaixo substituem os ativos hoje importados desse cliente (um backup do cadastro é guardado antes). Objetivos e vínculos com ativos são preservados.</div>}
+                {existente&&<div style={{fontSize:10,color:T.t3,marginTop:6}}>As carteiras escolhidas abaixo substituem os ativos hoje importados desse cliente (um backup do cadastro é guardado antes). Objetivos e vínculos com ativos são preservados.{existente.grupoFamiliarNome?" "+existente.grupoFamiliarNome+": cada carteira pode ir para o integrante dela (👨‍👩‍👧 na lista abaixo).":""}</div>}
               </div>
               <div style={{marginBottom:14}}>
                 <div style={{fontSize:11,fontWeight:700,color:T.t2,marginBottom:6}}>Quem é quem</div>
                 {rel.titulares.map(function(t){var v=rmvPreview.mapa[t.nome]||"nao";return(
                   <div key={t.nome} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"8px 10px",border:"1px solid "+T.bdrL,borderRadius:10,marginBottom:6}}>
                     <div style={{flex:"1 1 160px",minWidth:0}}><div style={{fontSize:12,fontWeight:700,color:T.t1}}>{t.nome}</div><div style={{fontSize:10,color:T.t3}}>{t.posicoes.length} posições · {fm(t.soma)}</div></div>
-                    <select value={v} onChange={function(e){setPapel(t.nome,e.target.value)}} style={{...inpS,width:200}}>
+                    <select value={v} onChange={function(e){setPapel(t.nome,e.target.value)}} style={{...inpS,width:240}}>
                       <option value="titular">Titular (carteira principal)</option>
                       <option value="conjuge">Cônjuge</option>
+                      {rmvOutrosMembros(existente).map(function(m){return <option key={m.id} value={"m:"+m.id}>👨‍👩‍👧 {m.nome}</option>})}
                       <option value="nao">Não importar</option>
                     </select>
                   </div>)})}
@@ -10302,7 +10639,9 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
             </tr>
           </thead>
           <tbody>
-            {linhasF.map(function(l){
+            {linhasF.map(function(lf){
+              /* v567: linha da família (clique abre/fecha os integrantes) + linhas dos integrantes */
+              var linhaCli=function(l,sub){
               var c=l.c;
               var isExt=c.pais&&c.pais!=="BR";
               var co=isExt?getCountry(c.pais):null;
@@ -10312,16 +10651,17 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
               var dTip=l.gp?((l.dados.iso?("Dados até "+cvFmtDMA(l.dados.iso)+" · fonte: "+l.dados.fonte+(l.dados.aprox?" (data da importação)":"")+(l.dados.status==="ok"?" · em dia":l.dados.status==="amber"?" · 1 mês atrás do último mês fechado":" · "+l.dados.atraso+" meses atrás do último mês fechado")):"Sem dados de carteira importados")+" · última importação: "+(ts?new Date(ts).toLocaleString("pt-BR"):"nunca")):"";
               var rv=l.rend?l.rend.v:null;
               return (
-                <tr key={c.id} onClick={function(){os(c)}} tabIndex={0} onKeyDown={function(e){if(e.key==="Enter")os(c)}} style={{cursor:"pointer",borderBottom:"1px solid "+T.bdrL}}>
-                  <td style={{padding:"9px 12px",minWidth:220}}>
+                <tr key={c.id} onClick={function(){os(c)}} tabIndex={0} onKeyDown={function(e){if(e.key==="Enter")os(c)}} style={{cursor:"pointer",borderBottom:"1px solid "+T.bdrL,background:sub?"var(--wa02)":undefined}}>
+                  <td style={{padding:sub?"7px 12px 7px 34px":"9px 12px",minWidth:220}}>
                     <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
-                      <Av name={c.nome} sz={30} isPJ={c.isPJ}/>
+                      {sub&&<span aria-hidden="true" style={{color:T.t3,fontSize:12,marginLeft:-14}}>└</span>}
+                      <Av name={c.nome} sz={sub?26:30} isPJ={c.isPJ}/>
                       <div style={{minWidth:0}}>
                         <div style={{fontWeight:700,color:T.t1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:280}}>{c.nome}</div>
                         <div style={{fontSize:11,color:T.t3,display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
                           <span>{c.risco||"—"}</span>
                           {ti&&<span>· {ti}</span>}
-                          {c.grupoFamiliarNome&&<span>· Família: {c.grupoFamiliarNome}</span>}
+                          {c.grupoFamiliarNome&&!sub&&<span>· Família: {c.grupoFamiliarNome}</span>}
                           {isExt&&co&&<span title={"Reside em "+co.n} style={{color:"var(--c-sky)",fontWeight:700}}>· 🌐 {co.n}</span>}
                           {c.investExterior&&!isExt&&<span style={{color:"var(--c-sky)"}}>· investe no exterior</span>}
                         </div>
@@ -10360,6 +10700,51 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
                   </td>
                 </tr>
               );
+              };
+              if(!lf.fam)return linhaCli(lf,false);
+              var fam=lf.fam,aberta=!!famAberta[fam.id];
+              var alternar=function(){var o=Object.assign({},famAberta);o[fam.id]=!aberta;sFamAberta(o)};
+              var fd=lf.dados,fdCor=fd.status==="ok"?T.green:fd.status==="amber"?T.orange:T.red;
+              var frv=lf.rend?lf.rend.v:null;
+              var nomesM=fam.membros.map(function(m){return String(m.c.nome||"").split(" ")[0]}).join(", ");
+              var feeM=fam.membros.filter(function(m){return !m.gp}).reduce(function(s,m){return s+(m.fee||0)},0);
+              return <React.Fragment key={"fam_"+fam.id}>
+                <tr onClick={alternar} tabIndex={0} aria-expanded={aberta} onKeyDown={function(e){if(e.key==="Enter")alternar()}} title={aberta?"Recolher integrantes":"Ver integrantes"} style={{cursor:"pointer",borderBottom:"1px solid "+T.bdrL}}>
+                  <td style={{padding:"9px 12px",minWidth:220}}>
+                    <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
+                      <div style={{width:30,height:30,borderRadius:15,display:"flex",alignItems:"center",justifyContent:"center",background:"rgba(var(--gold-rgb),0.14)",border:"1px solid rgba(var(--gold-rgb),0.4)",fontSize:15,flexShrink:0}}>👨‍👩‍👧</div>
+                      <div style={{minWidth:0}}>
+                        <div style={{fontWeight:800,color:T.t1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:280}}>{fam.nome} <span aria-hidden="true" style={{fontSize:10,color:T.gold}}>{aberta?"▲":"▼"}</span></div>
+                        <div style={{fontSize:11,color:T.t3,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:280}}>1 cliente · {fam.membros.length} integrantes: {nomesM}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td style={{padding:"9px 12px",whiteSpace:"nowrap"}}>
+                    <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+                      {lf.tipos.map(function(t){var cc=tipoCor[t];return <span key={t} style={{fontSize:11,fontWeight:800,padding:"2px 8px",borderRadius:6,color:cc,background:cc+"17",border:"1px solid "+cc+"40"}}>{t}</span>;})}
+                      <span style={{fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:6,color:T.gold,border:"1px solid rgba(var(--gold-rgb),0.4)"}}>Família</span>
+                    </div>
+                  </td>
+                  <td style={{padding:"9px 12px",textAlign:"right",whiteSpace:"nowrap",fontFamily:"'JetBrains Mono'",fontWeight:800,color:T.t1}} title="Soma dos integrantes (cada um conta uma vez no total da carteira)">
+                    {lf.gp?fm(lf.pat):<span style={{color:T.t3,fontWeight:600}}>fee {fm(feeM)}</span>}
+                  </td>
+                  <td style={{padding:"9px 12px",textAlign:"right",whiteSpace:"nowrap",fontFamily:"'JetBrains Mono'",fontWeight:700,color:frv===null?T.t3:frv>0?T.green:frv<0?T.red:T.t3}} title="Média dos integrantes ponderada pelo patrimônio">
+                    {frv===null?"—":(frv>0?"+":"")+frv.toFixed(2)+"%"}
+                  </td>
+                  <td style={{padding:"9px 12px",whiteSpace:"nowrap"}} title={fd.iso?"Data do integrante mais atrasado — abra a família para ver cada um":"Sem dados de carteira importados"}>
+                    {!lf.gp?<span style={{color:T.t3}}>—</span>:fd.iso?(
+                      <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,fontWeight:700,color:fd.status==="ok"?T.t2:fdCor,padding:fd.status==="ok"?0:"2px 8px",borderRadius:6,background:fd.status==="ok"?"transparent":fdCor+"14",border:fd.status==="ok"?"none":"1px solid "+fdCor+"55"}}>
+                        {fd.status!=="ok"&&<span aria-hidden="true">{fd.status==="amber"?"●":"▲"}</span>}{cvFmtDMA(fd.iso)}<span style={{fontWeight:500,color:T.t3,fontSize:11}}>mais antigo</span>
+                      </span>
+                    ):<span style={{fontSize:12,fontWeight:700,color:T.red}}>▲ sem dados</span>}
+                  </td>
+                  <td style={{padding:"9px 12px",maxWidth:300}}>
+                    {lf.acao?<span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,fontWeight:600,color:T.t1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:"100%"}}><span aria-hidden="true">{lf.acao.ic}</span><span style={{overflow:"hidden",textOverflow:"ellipsis"}}>{lf.acao.ti}</span>{lf.nAcoes>1&&<span style={{fontSize:11,color:T.t3,fontWeight:700}}>+{lf.nAcoes-1}</span>}</span>:<span style={{fontSize:12,color:T.green,fontWeight:600}}>✓ Em dia</span>}
+                  </td>
+                  <td/>
+                </tr>
+                {aberta&&fam.membros.map(function(m){return linhaCli(m,true)})}
+              </React.Fragment>;
             })}
           </tbody>
         </table>
@@ -11382,6 +11767,8 @@ function PainelCliente(props){
   function money(v){return oculto?"R$ ••••":fm(v||0);}
   var fundo={minHeight:"100vh",background:"#E5E7EB",color:"#111827",fontFamily:"Outfit,system-ui,sans-serif"};
   var card={background:"#fff",borderRadius:22,padding:18,boxShadow:"0 8px 24px rgba(17,24,39,.05)"};
+  /* v565: patrimônio ao vivo — hook antes de qualquer return */
+  var vivoPortal=useCvPatrimonioVivo(doc&&doc.posicoesVivas||null,doc&&doc.patrimonio?doc.patrimonio.total:0,doc&&doc.patrimonio?doc.patrimonio.dadosAte:null);
   if(carregando)return <CvSplash/>;
   if(erro||!doc)return <div style={Object.assign({},fundo,{display:"flex",alignItems:"center",justifyContent:"center",padding:24})}>
     <div className="cv-sobe" style={Object.assign({},card,{maxWidth:420,width:"100%"})}>
@@ -11396,7 +11783,7 @@ function PainelCliente(props){
   var calc=PC&&mes?PC.calcularAporte(mes,doc.reservaMinima||0):null;
   var tops=PC&&mes?PC.topCategorias(mes.categorias||[],5):{top:[],outras:null};
   var mesesKeys=Object.keys(doc.meses||{}).sort();
-  var primeiro=String(doc.nome||"Cliente").split(" ")[0];
+  var primeiro=doc.familia&&doc.familia.nome?String(doc.familia.nome):String(doc.nome||"Cliente").split(" ")[0];
   var quando=doc.atualizadoEm?new Date(doc.atualizadoEm):null;
   var quandoTxt=quando&&!isNaN(quando.getTime())?quando.toLocaleDateString("pt-BR"):"";
   var coresCat=["#0F766E","#0369A1","#B45309","#7C3AED","#BE123C","#4B5563"];
@@ -11445,13 +11832,23 @@ function PainelCliente(props){
         </div>
 
         <div className="cv-sobe" style={Object.assign({},card,{marginBottom:12,background:"linear-gradient(160deg,#fff,#F0FDFA)"})}>
-          <div style={{fontSize:12,fontWeight:700,color:"#0F766E",letterSpacing:.3}}>Patrimônio</div>
-          <div style={{fontSize:largo?42:34,fontWeight:800,letterSpacing:-.5,marginTop:4,fontFamily:"'JetBrains Mono',monospace"}}>{money(pat.total||0)}</div>
+          <div style={{fontSize:12,fontWeight:700,color:"#0F766E",letterSpacing:.3}}>{doc.familia?"Patrimônio da "+doc.familia.nome:"Patrimônio"}</div>
+          <div style={{fontSize:largo?42:34,fontWeight:800,letterSpacing:-.5,marginTop:4,fontFamily:"'JetBrains Mono',monospace"}}>{money(vivoPortal?vivoPortal.total:(pat.total||0))}</div>
           <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:8}}>
             {pat.rentMesPct!=null?<span style={{padding:"4px 10px",borderRadius:999,background:pat.rentMesPct>=0?"#ECFDF5":"#FEF2F2",color:pat.rentMesPct>=0?"#15803D":"#B91C1C",fontWeight:800,fontSize:13}}>{pat.rentMesPct>=0?"+":""}{String(pat.rentMesPct).replace(".",",")}% no mês</span>:<span style={{fontSize:13,color:"#6B7280"}}>Variação do mês ainda não publicada.</span>}
             <span style={{fontSize:12,color:"#6B7280"}}>{pat.dadosAte?"Carteira até "+pat.dadosAte.split("-").reverse().join("/"):""}</span>
           </div>
+          <CvLinhaVivo vivo={vivoPortal} money={money} dadosAte={pat.dadosAte}/>
+          {/* v567: painel da família — a parte de cada integrante */}
+          {doc.familia&&doc.familia.integrantes&&doc.familia.integrantes.length>1&&<div id="cv-painel-familia" style={{marginTop:12,paddingTop:10,borderTop:"1px solid #CCFBF1",display:"flex",flexDirection:"column",gap:6}}>
+            {doc.familia.integrantes.map(function(m,i){return <div key={i} style={{display:"flex",alignItems:"center",gap:10,fontSize:13}}>
+              <span style={{flex:"0 0 auto",minWidth:90,fontWeight:700,color:"#134E4A"}}>{m.nome}</span>
+              <span style={{flex:1,height:6,borderRadius:3,background:"#E6F4F1",overflow:"hidden"}}><span style={{display:"block",height:"100%",width:Math.max(2,Math.min(100,m.pct||0))+"%",background:"#14B8A6"}}/></span>
+              <span style={{fontFamily:"'JetBrains Mono',monospace",fontWeight:700,whiteSpace:"nowrap"}}>{money(m.total||0)}</span>
+            </div>})}
+          </div>}
         </div>
+        {vivoPortal&&vivoPortal.cotaveis>0&&<div className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}><CvCarteiraAoVivo vivo={vivoPortal} money={money} largo={largo}/></div>}
 
         <div style={{display:"grid",gridTemplateColumns:largo?"1.15fr .85fr":"1fr",gap:12}}>
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
@@ -11556,7 +11953,7 @@ function PainelCliente(props){
               </div>;})}
             </div>
 
-            <div className="cv-sobe" style={card}>
+            <div className="cv-sobe" style={vivoPortal&&vivoPortal.cotaveis>0?Object.assign({},card,{display:"none"}):card}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:10}}>
                 <div style={{fontSize:16,fontWeight:800}}>Onde está investido</div>
                 <div role="tablist" style={{display:"flex",background:"#F3F4F6",borderRadius:999,padding:3}}>
@@ -11671,7 +12068,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     window.addEventListener("resize",onResize);
     return function(){window.removeEventListener("resize",onResize)};
   },[]);
-  const c=d.cl.find(x=>x.id===cl.id)||cl;
+  /* v567: o cliente virtual da família (relatório único) não é trocado pelo cadastro do integrante principal */
+  const c=(cl&&cl._familiaVirtual&&headlessTipoRelatorio)?cl:(d.cl.find(x=>x.id===cl.id)||cl);
   const its=d.it.filter(i=>i.cid===cl.id).sort((a,b)=>b.data.localeCompare(a.data));
   /* === DETECÇÃO DE SERVIÇOS DO CLIENTE ===
      - isPat: tem Gestão de Patrimônio cadastrada
@@ -13547,7 +13945,15 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
   /* Wrapper: busca a rentabilidade real dos ativos USD antes de gerar o relatório mensal —
      usado pelos 3 botões/fluxos de geração (câmbio já fixado, câmbio buscado, fallback) pra
      não duplicar essa lógica em cada um. */
+  /* v567: integrante de família gera o relatório da família (um só, patrimônio somado) */
+  var gerarRelFamilia=function(tipo){
+    var fv=cvClienteFamilia(c);if(!fv)return false;
+    sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório da "+fv.nome+"…</body></html>");
+    gerarRelatorioHtmlHeadless(fv,d,tipo).then(function(h){if(h)sReportHtml(h);else{sReportHtml(null);alert("Não consegui gerar o relatório da família. Tente de novo.");}});
+    return true;
+  };
   var gerarRelMensal=function(taxaCambio){
+    if(!c._familiaVirtual&&gerarRelFamilia("mensal"))return;
     buscarRentAtivosUSD().then(function(mapaRentUSD){
       try{sReportHtml(gerarRelatorio("mensal",d,taxaCambio,mapaRentUSD))}
       catch(e){alert("Erro ao gerar relatório:\n"+e.message)}
@@ -14025,7 +14431,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
          secAtiva("resumoExec")) porque essas seções seguintes usam essas variáveis mesmo se
          o Resumo Executivo estiver desativado nas configurações do relatório. */
       var _ehCasalRel=(c.tipoCli==="casal"||c.tipoCli==="familia")&&c.conjuge;
-      var _saudacao=_ehCasalRel?"casal":c.nome.split(" ")[0];
+      var _saudacao=c._familiaVirtual?c.nome:(_ehCasalRel?"casal":c.nome.split(" ")[0]);
       var _rentParaNarrativa=rentPeriodo,_vsCdiParaNarrativa=vsC;
       /* _ganhoPeriodoAutoritativo: valor de "Ganho do Período" em R$ que deve ficar IGUAL em todo
          o relatório. Antes o KPI "Ganho do Período" (Resumo Executivo) e a linha TOTAL CARTEIRA
@@ -14121,6 +14527,22 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       }
 
       /* ===== KPIs — ajustados ao período ===== */
+      /* v567: relatório da família — patrimônio por integrante (o resto do relatório é a carteira somada) */
+      if(c._familiaVirtual&&c._familia&&c._familia.membros&&c._familia.membros.length>1){
+        var _fm=c._familia.membros.slice().sort(function(a,b){return (b.pat||0)-(a.pat||0)});
+        var _ftot=_fm.reduce(function(s,m){return s+(m.pat||0)},0);
+        body+='<!-- PAGE_BREAK -->';
+        body+=secTitle('👨‍👩‍👧','Patrimônio por Integrante');
+        body+='<p class="cv-lead">A '+c._familia.nome+' é acompanhada como uma carteira única. Este relatório soma as carteiras de todos os integrantes; abaixo, a parte de cada um.</p>';
+        body+='<table style="width:100%;border-collapse:collapse;font-size:11px;margin:8px 0 6px"><thead><tr style="text-align:left;color:#6B7489;font-size:9px;letter-spacing:1px;text-transform:uppercase"><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35)">Integrante</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Patrimônio</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">% da família</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Rent. no mês</th><th style="padding:8px 10px;border-bottom:1px solid rgba(212,163,40,0.35);text-align:right">Dados até</th></tr></thead><tbody>';
+        _fm.forEach(function(m){
+          var _rm=typeof m.rentMes==="number"?((m.rentMes>=0?"+":"")+(m.rentMes*100).toFixed(2).replace(".",",")+"%"):"—";
+          var _dt=m.dataFim?String(m.dataFim).slice(0,10).split("-").reverse().join("/"):"—";
+          body+='<tr><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);font-weight:700;color:#0A1628">'+m.nome+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;font-family:JetBrains Mono,monospace">'+fmF(m.pat||0)+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right">'+(_ftot>0?((m.pat||0)/_ftot*100).toFixed(1).replace(".",","):"0")+'%</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:'+((m.rentMes||0)>=0?'#0F9D58':'#D14343')+'">'+_rm+'</td><td style="padding:9px 10px;border-bottom:1px solid rgba(10,22,40,0.08);text-align:right;color:#6B7489">'+_dt+'</td></tr>';
+        });
+        body+='<tr><td style="padding:10px;font-weight:900;color:#0A1628">Total da família</td><td style="padding:10px;text-align:right;font-weight:900;font-family:JetBrains Mono,monospace;color:#B8860B">'+fmF(_ftot)+'</td><td style="padding:10px;text-align:right;font-weight:700">100%</td><td></td><td></td></tr></tbody></table>';
+        body+='<div style="font-size:10px;color:#6B7489;margin-top:6px">A rentabilidade da família é a média dos integrantes ponderada pelo patrimônio.</div>';
+      }
       if(secAtiva("resumoExec")){
       /* Quebra de página antes do Resumo Executivo: sem isso, essa seção fica "colada" logo
          depois do Resumo do Mercado Financeiro (que não tem tamanho fixo — varia mês a mês
@@ -15820,7 +16242,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
           body+="<div style=\"background:linear-gradient(135deg,rgba(212,163,40,0.06),rgba(212,163,40,0.02));border:1px solid rgba(212,163,40,0.25);border-radius:14px;padding:28px 32px;margin:14px 0\">";
           body+="<div class=\"kpi-grid\" style=\"margin-bottom:24px\">";
           body+="<div class=\"kpi\"><div class=\"kpi-label\">Patrimônio RV+Exterior</div><div class=\"kpi-value gold\">"+fmF(_patRV2)+"</div><div class=\"kpi-sub\">base de cálculo</div></div>";
-          body+="<div class=\"kpi\"><div class=\"kpi-label\">Taxa de Gestão</div><div class=\"kpi-value\">"+(c.txGestao||0).toFixed(3)+"%</div><div class=\"kpi-sub\">ao mês</div></div>";
+          body+="<div class=\"kpi\"><div class=\"kpi-label\">Taxa de Gestão</div><div class=\"kpi-value\">"+((_feeCalc.familia?_feeCalc.taxa:c.txGestao)||0).toFixed(3)+"%</div><div class=\"kpi-sub\">ao mês</div></div>";
           body+="<div class=\"kpi\"><div class=\"kpi-label\">Valor a Pagar</div><div class=\"kpi-value green\">"+fmF(_taxa2)+"</div><div class=\"kpi-sub\">"+mes+"/"+ano+"</div></div>";
           body+="</div>";
           body+="<div style=\"border-top:1px solid rgba(212,163,40,0.2);padding-top:20px\">";
@@ -16641,11 +17063,11 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         +'</div>'
         +'<div class="cv-cover-bottom">'
         +'<div class="cv-cover-cliente">'
-        +'<div class="cv-cover-cli-label">'+(ehMultiplo?"TITULAR DO CONTRATO":"CLIENTE")+'</div>'
+        +'<div class="cv-cover-cli-label">'+(c._familiaVirtual?"CLIENTE":(ehMultiplo?"TITULAR DO CONTRATO":"CLIENTE"))+'</div>'
         +'<div class="cv-cover-cli-name">'+c.nome+'</div>'
         +(ehMultiplo
           ?'<div class="cv-cover-integrantes">'
-            +'<div class="cv-cover-int-label">'+tipoIcon+' '+tipoLabel.toUpperCase()+' · '+(1+integrantes.length)+' INTEGRANTES</div>'
+            +'<div class="cv-cover-int-label">'+tipoIcon+' '+tipoLabel.toUpperCase()+' · '+((c._familiaVirtual?0:1)+integrantes.length)+' INTEGRANTES</div>'
             +'<div class="cv-cover-int-list">'
             +integrantes.map(function(it){
               var papelIc={"cônjuge":"💍","filho(a)":"👶","pai/mãe":"👴","dependente":"👤"}[it.papel||"dependente"]||"👤";
@@ -19030,7 +19452,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
   tabs.push({id:"particular",l:"⚙️ Particularidades"});
   
   if(c.sv.includes("milhas")) tabs.push({id:"milhas",l:"✈️ Mile$"});
-  if(c.grupoFamiliarId) tabs.push({id:"familiar",l:"Familia"});
+  if(c.grupoFamiliarId) tabs.push({id:"familiar",l:"👨‍👩‍👧 Família"});
 
   const[showSvcChange,sShowSvcChange]=useState(false);
   const[showFeeEdit,sShowFeeEdit]=useState(false);
@@ -19065,7 +19487,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
   var receitaExtras=(function(){
     var moedaFee=c.feeMoeda||moedaCli(c).code||"BRL";
     var soGF=c.sv.includes("planejamento")&&!c.sv.includes("patrimonio");
+    var _ffam=c.sv.includes("patrimonio")?cvFeeFamilia(c):null,_fmb=_ffam?_ffam.membros.find(function(x){return x.id===c.id}):null;
     return <div style={{marginTop:6,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}>
+      {_ffam&&_fmb&&<div id="cv-fee-familia-kpi" role="button" tabIndex={0} onClick={function(){sTab("familiar")}} style={{fontSize:10,color:T.gold,textAlign:"center",lineHeight:1.4,cursor:"pointer"}} title="Taxa calculada sobre o patrimônio somado da família e rateada pela base de cada integrante — só uso interno">👨‍👩‍👧 parte da {_ffam.nome}: {(_fmb.pct*100).toFixed(1).replace(".",",")}% de {fmF(_ffam.feeFam)} ({_ffam.taxaFam.toFixed(3).replace(".",",")}% a.m. sobre {fmF(_ffam.baseFam)}) →</div>}
       {soGF&&moedaFee!=="BRL"&&<div style={{fontSize:10,color:T.t3}} title="Convertido pra BRL via câmbio estimado — Stripe converte automaticamente na cobrança">{fmM(c.feeFixo,moedaFee)}/mês na moeda do cliente</div>}
       {soGF&&c.feeBase&&<div style={{fontSize:10,color:T.t3}}>base IPCA: {c.feeBase}</div>}
       {c.feeMetodo&&PAYMENT_METHODS[c.feeMetodo]&&<div style={{fontSize:10,color:T.t3,display:"flex",gap:3,alignItems:"center"}} title={PAYMENT_METHODS[c.feeMetodo].desc}><span>{PAYMENT_METHODS[c.feeMetodo].ic}</span><span style={{color:PAYMENT_METHODS[c.feeMetodo].c,fontWeight:700}}>{PAYMENT_METHODS[c.feeMetodo].l}</span></div>}
@@ -19108,7 +19532,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               <Bg c={RC(c.risco)}>{c.risco}</Bg>
               {svBadges(c.sv)}
               {c.isPJ && <Bg c="cyan">🏢 PJ{c.cnpj?" · "+c.cnpj:""}</Bg>}
-              {c.grupoFamiliarNome && <Bg c="gold">Familia: {c.grupoFamiliarNome}</Bg>}
+              {c.grupoFamiliarNome && <span role="button" tabIndex={0} title="Ver a família" onClick={function(){sTab("familiar")}} onKeyDown={function(e){if(e.key==="Enter")sTab("familiar")}} style={{cursor:"pointer"}}><Bg c="gold">👨‍👩‍👧 {c.grupoFamiliarNome} →</Bg></span>}
               <button onClick={()=>sShowSvcChange(true)} style={{padding:"3px 8px",borderRadius:6,border:"1px dashed var(--wa10)",background:"transparent",color:T.t3,fontSize:10,cursor:"pointer",display:"flex",alignItems:"center",gap:3}}>✏️ Alterar</button>
             </div>
           </div>
@@ -19486,6 +19910,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
 
         return (
         <div style={{display:"grid",gridTemplateColumns:isMob?"1fr":"repeat(12,1fr)",gap:12}}>
+          {/* v565: patrimônio ao vivo (cotações com atraso) */}
+          {(isPat||temPatrimonio)&&<div style={{gridColumn:isMob?"1":"1/13"}}><CvPatrimonioVivoHub cliente={c} isMob={isMob}/></div>}
           {/* === LINHA 1: KPIs ADAPTATIVOS POR TIPO DE CLIENTE ===
               CLIENTE PATRIMÔNIO: Patrimônio · Rentabilidade do Mês · Resultado R$ · Receita Consultoria
               CLIENTE FINANCEIRA: Receita Mês · Despesas Mês · Tx. Poupança · Receita Consultoria
@@ -25473,6 +25899,8 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       {}
       {tab==="relatorio" && (
         <div>
+          {/* v567: integrante de família — o relatório é um só, da família */}
+          {!c._familiaVirtual&&!headlessTipoRelatorio&&(function(){var fv=cvClienteFamilia(c);if(!fv)return null;return <div id="cv-aviso-rel-familia" style={{padding:"12px 14px",borderRadius:12,border:"1px solid rgba(var(--gold-rgb),0.4)",background:"rgba(var(--gold-rgb),0.07)",fontSize:12,color:T.t1,lineHeight:1.55,marginBottom:12}}>👨‍👩‍👧 <b>{c.nome}</b> faz parte da <b>{fv.nome}</b>. O relatório mensal é <b>um só, da família</b>: patrimônio somado de {fv._familia.membros.length} integrantes ({fv._familia.membros.map(function(m){return String(m.nome).split(" ")[0]}).join(", ")}), com a parte de cada um. Os botões abaixo geram o relatório da família; no envio em lote a família aparece uma vez.</div>;})()}
           {/* Auto-gera relatório quando vem do modal de aprovação */}
           {autoRelatorio && !reportHtml && (function(){
             var tipoRel=typeof autoRelatorio==="string"&&autoRelatorio!=="true"?autoRelatorio:"mensal";
@@ -25506,6 +25934,12 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                 sReportHtml(html);
               }
             };
+            /* v567: integrante de família → o relatório é o da família (mesma ficha oculta, com o cliente virtual) */
+            var _famRel=(!c._familiaVirtual&&tipoRel!=="planejamento")?cvClienteFamilia(c):null;
+            if(_famRel){
+              gerarRelatorioHtmlHeadless(_famRel,d,tipoRel).then(function(h){_finalizarAuto(h||null);});
+              return null;
+            }
             var _ehMensal=tipoRel==="mensal";
             Promise.all([
               /* Só usa o valor como "fechamento do mês" quando vem de verdade da API — ver
@@ -26048,7 +26482,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                         </div>
                       </div>
                     </Cd>
-                    <Cd onClick={function(){sReportHtml(gerarRelatorio("anual",d))}} style={{padding:20,cursor:"pointer",background:"linear-gradient(145deg,"+T.goldD+",rgba(var(--gold-rgb),0.04))",border:"1px solid "+T.gold+"33"}}>
+                    <Cd onClick={function(){if(!c._familiaVirtual&&gerarRelFamilia("anual"))return;sReportHtml(gerarRelatorio("anual",d))}} style={{padding:20,cursor:"pointer",background:"linear-gradient(145deg,"+T.goldD+",rgba(var(--gold-rgb),0.04))",border:"1px solid "+T.gold+"33"}}>
                       <div style={{display:"flex",alignItems:"center",gap:12}}>
                         <div style={{fontSize:32}}>📈</div>
                         <div style={{flex:1}}>
@@ -26271,10 +26705,34 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         var rt=mbs.reduce(function(s,m){return s+receitaTotalBRL(m);},0);
         return <div style={{paddingBottom:20}}>
           <div style={{fontSize:15,fontWeight:800,color:T.gold,marginBottom:4}}>{c.grupoFamiliarNome}</div>
-          <div style={{fontSize:10,color:T.t3,marginBottom:14}}>{mbs.length} membros</div>
+          <div style={{fontSize:10,color:T.t3,marginBottom:14}}>{mbs.length} integrantes · na lista de clientes e nas contagens a família aparece como 1 cliente. Cada integrante mantém o próprio cadastro (ativos, Gorila, interações e histórico). O relatório mensal e o Painel do Cliente são da família (patrimônio somado).</div>
+          {(function(){
+            var ff=cvFeeFamilia(c);
+            if(!ff)return null;
+            var modoL={tabela_familia:"tabela "+nomeTabelaFee(mbs.find(function(m){return m.id===ff.principalId})||c),regressiva:"tabela regressiva",regressiva_hibrido:"híbrido (acima do limite: tabela)",fixo_hibrido:"híbrido (fee fixo)",fixo_abaixo_threshold:"fee fixo abaixo do limite",fixo:"taxa fixa digitada"}[ff.modoFee]||ff.modoFee;
+            var econ=ff.feeSeparado-ff.feeFam;
+            return <Cd id="cv-fee-familia" style={{padding:14,marginBottom:14}} hov={false}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,flexWrap:"wrap"}}>
+                <div style={{fontSize:12,fontWeight:800,color:T.gold}}>💳 Taxa da família <span style={{fontSize:9,fontWeight:700,color:T.t3,marginLeft:6,padding:"1px 6px",border:"1px solid "+T.bdr,borderRadius:5}}>uso interno — não aparece para o cliente</span></div>
+                <div style={{fontSize:18,fontWeight:900,color:T.green,fontFamily:"'JetBrains Mono',monospace"}}>{fm(ff.feeFam)}<span style={{fontSize:10,color:T.t3}}>/mês</span></div>
+              </div>
+              <div style={{fontSize:11,color:T.t2,marginTop:4,lineHeight:1.55}}>Faixa e taxa pelo <b>patrimônio somado</b>: {ff.taxaFam.toFixed(3).replace(".",",")}% a.m. sobre base de {fm(ff.baseFam)} · modelo de cobrança de <b>{ff.principalNome}</b> ({modoL}).{econ>0.005?<span> Separados, os integrantes pagariam {fm(ff.feeSeparado)} ({fm(econ)} a mais).</span>:null}</div>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:11,marginTop:10}}>
+                <thead><tr style={{color:T.t3,fontSize:9,textTransform:"uppercase",letterSpacing:.5}}><th style={{textAlign:"left",padding:"5px 6px"}}>Integrante</th><th style={{textAlign:"right",padding:"5px 6px"}}>Base</th><th style={{textAlign:"right",padding:"5px 6px"}}>Rateio</th><th style={{textAlign:"right",padding:"5px 6px"}}>Cobrar deste cadastro</th></tr></thead>
+                <tbody>{ff.membros.map(function(m){return <tr key={m.id} style={{borderTop:"1px solid "+T.bdrL}}>
+                  <td style={{padding:"6px"}}>{m.nome}{m.id===ff.principalId&&<span style={{fontSize:9,color:T.gold,marginLeft:5}}>principal</span>}</td>
+                  <td style={{padding:"6px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace"}}>{fm(m.base)}</td>
+                  <td style={{padding:"6px",textAlign:"right"}}>{(m.pct*100).toFixed(1).replace(".",",")}%</td>
+                  <td style={{padding:"6px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontWeight:800,color:T.green}}>{fm(m.fee)}</td></tr>})}
+                  <tr style={{borderTop:"1px solid "+T.bdr}}><td style={{padding:"6px",fontWeight:800}}>Total</td><td style={{padding:"6px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontWeight:800}}>{fm(ff.baseFam)}</td><td style={{padding:"6px",textAlign:"right"}}>100%</td><td style={{padding:"6px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontWeight:900,color:T.green}}>{fm(ff.feeFam)}</td></tr>
+                </tbody>
+              </table>
+              <div style={{fontSize:10,color:T.t3,marginTop:8,lineHeight:1.5}}>O rateio é proporcional à base de cada integrante (já com as exclusões dele) e fecha no centavo; é ele que entra em MRR, Recorrentes, conferência de recebimentos e no relatório. Ajuste manual de valor (Particularidades) continua valendo por cadastro. Para mudar quem define o modelo de cobrança, marque o principal no cartão Grupo Familiar.</div>
+            </Cd>;
+          })()}
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
             <Cd style={{padding:14}} hov={false} glow>
-              <div style={{fontSize:8,color:T.t3,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>Patrimonio Familiar</div>
+              <div style={{fontSize:8,color:T.t3,fontWeight:700,textTransform:"uppercase",marginBottom:4}}>Patrimônio da família</div>
               <div style={{fontSize:18,fontWeight:900,color:T.gold,fontFamily:"'JetBrains Mono',monospace"}}>{fm(pt)}</div>
             </Cd>
             <Cd style={{padding:14}} hov={false} glow>
@@ -26295,7 +26753,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
               <div style={{height:4,background:T.w3,borderRadius:2,overflow:"hidden",marginBottom:6}}>
                 <div style={{height:"100%",width:pct+"%",background:"linear-gradient(90deg,#D4A328,#F0D060)",borderRadius:2}}/>
               </div>
-              <div style={{fontSize:9,color:T.t3}}>Fee: <strong style={{color:T.green}}>{fm(mr)}/mes</strong>{!curr&&<span style={{color:T.gold,marginLeft:8}}>Ver ficha &rarr;</span>}</div>
+              <div style={{fontSize:9,color:T.t3}}>{(function(){var da=cvDadosAte(m);return da.iso?<span>Dados até <strong style={{color:da.status==="ok"?T.t2:da.status==="amber"?T.orange:T.red}}>{cvFmtDMA(da.iso)}</strong> · {da.fonte} · </span>:<span style={{color:T.red}}>Sem dados de carteira · </span>;})()}Fee: <strong style={{color:T.green}}>{fm(mr)}/mes</strong>{!curr&&<span style={{color:T.gold,marginLeft:8}}>Ver ficha &rarr;</span>}</div>
             </Cd>;
           })}
         </div>;
@@ -26631,9 +27089,11 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
             {/* === GRUPO FAMILIAR === */}
             <Cd style={{padding:18,marginBottom:12}} hov={false}>
               <div style={{fontSize:13,fontWeight:800,color:T.gold,marginBottom:10}}>Grupo Familiar</div>
-              <input type="text" placeholder="Ex: Familia Campelo" value={c.grupoFamiliarNome||""} onChange={function(e){var n=e.target.value;dp({t:"UC",p:{id:c.id,grupoFamiliarNome:n,grupoFamiliarId:n?(c.grupoFamiliarId||c.id+"_g"):null}});}} style={{width:"100%",padding:"8px 12px",background:T.w2,border:"1px solid "+T.bdrL,borderRadius:8,color:T.t1,fontSize:12,outline:"none",marginBottom:c.grupoFamiliarId?8:0}}/>
+              <div style={{fontSize:10,color:T.t3,marginBottom:8,lineHeight:1.5}}>Integrantes do mesmo grupo (ex.: casal + empresa da família) aparecem como <b>1 cliente</b> na lista e nas contagens, com o patrimônio somado. Cada um continua com o próprio cadastro, Gorila e histórico. Para desfazer, clique em "remover" ou apague o nome.</div>
+              <input type="text" placeholder="Ex: Família Silva" value={c.grupoFamiliarNome||""} onChange={function(e){var n=e.target.value;var gid=n?(c.grupoFamiliarId||c.id+"_g"):null;dp({t:"UC",p:{id:c.id,grupoFamiliarNome:n,grupoFamiliarId:gid}});if(n&&c.grupoFamiliarId)d.cl.forEach(function(x){if(x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId)dp({t:"UC",p:{id:x.id,grupoFamiliarNome:n}})});}} style={{width:"100%",padding:"8px 12px",background:T.w2,border:"1px solid "+T.bdrL,borderRadius:8,color:T.t1,fontSize:12,outline:"none",marginBottom:c.grupoFamiliarId?8:0}}/>
               {c.grupoFamiliarId && d.cl.filter(function(x){return x.id!==c.id&&!x.grupoFamiliarId;}).length>0 && (<select onChange={function(e){if(!e.target.value)return;dp({t:"UC",p:{id:e.target.value,grupoFamiliarId:c.grupoFamiliarId,grupoFamiliarNome:c.grupoFamiliarNome}});e.target.value="";}} style={{width:"100%",padding:"8px 12px",background:T.w2,border:"1px solid "+T.bdrL,borderRadius:8,color:T.t1,fontSize:12,outline:"none",marginTop:4}}><option value="">+ Adicionar membro...</option>{d.cl.filter(function(x){return x.id!==c.id&&!x.grupoFamiliarId;}).map(function(x){return <option key={x.id} value={x.id}>{x.nome}</option>;})}</select>)}
-              {c.grupoFamiliarId && d.cl.filter(function(x){return x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId;}).map(function(m){return (<div key={m.id} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 10px",background:T.w2,borderRadius:7,marginTop:4}}><span style={{flex:1,fontSize:12}}>{m.nome}</span><span onClick={function(){dp({t:"UC",p:{id:m.id,grupoFamiliarId:null,grupoFamiliarNome:null}});}} style={{color:T.red,fontSize:10,cursor:"pointer"}}>remover</span></div>);})}
+              {c.grupoFamiliarId && <label style={{display:"flex",alignItems:"center",gap:6,fontSize:11,color:T.t2,marginTop:8,cursor:"pointer"}}><input type="checkbox" checked={!!c.grupoFamiliarPrincipal} onChange={function(e){var on=e.target.checked;d.cl.forEach(function(x){if(x.grupoFamiliarId===c.grupoFamiliarId&&x.id!==c.id&&x.grupoFamiliarPrincipal&&on)dp({t:"UC",p:{id:x.id,grupoFamiliarPrincipal:false}})});dp({t:"UC",p:{id:c.id,grupoFamiliarPrincipal:on}});}}/> Principal da família (modelo de cobrança e contato do relatório). Sem marcação: o de maior patrimônio.</label>}
+              {c.grupoFamiliarId && d.cl.filter(function(x){return x.id!==c.id&&x.grupoFamiliarId===c.grupoFamiliarId;}).map(function(m){return (<div key={m.id} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 10px",background:T.w2,borderRadius:7,marginTop:4}}><span style={{flex:1,fontSize:12}}>{m.nome}{m.grupoFamiliarPrincipal&&<span style={{fontSize:9,color:T.gold,marginLeft:5}}>principal</span>}</span><span onClick={function(){dp({t:"UC",p:{id:m.id,grupoFamiliarId:null,grupoFamiliarNome:null}});}} style={{color:T.red,fontSize:10,cursor:"pointer"}}>remover</span></div>);})}
             </Cd>
             {/* === CASAL === */}
             <Cd style={{padding:18,marginBottom:12}} hov={false}>
@@ -40541,7 +41001,7 @@ function RfVencBar({dataAporte,dataVenc}){
   if(!dataAporte||!dataVenc)return null;
   var inicio=new Date(dataAporte+"T12:00:00"),fim=new Date(dataVenc+"T12:00:00"),hoje=new Date();
   var pct=Math.min(100,Math.max(0,((hoje-inicio)/(fim-inicio))*100));
-  var dias=Math.ceil((fim-hoje)/86400000);
+  var dias=diasAteVenc(dataVenc);
   var cor=dias<0?T.red:dias<30?"#E0A85C":T.green;
   return React.createElement("div",{style:{marginTop:8}},
     React.createElement("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:3}},
@@ -40687,7 +41147,7 @@ function RfCardAtivo({ativo,taxas,onEdit,onDelete,onAporte,onResgate}){
   var [exp,sExp]=useState(false);
   var tipo=RF_TIPOS_LISTA.find(function(t){return t.k===ativo.tp})||RF_TIPOS_LISTA[0];
   var saldo=rfCalcSaldo(ativo,taxas),rent=rfRentPct(ativo,taxas);
-  var dias=ativo.dataVenc?Math.ceil((new Date(ativo.dataVenc+"T12:00:00")-new Date())/86400000):null;
+  var dias=ativo.dataVenc?diasAteVenc(ativo.dataVenc):null;
   var sCor=dias===null?T.t3:dias<0?T.red:dias<30?"#E0A85C":T.green;
   var sLabel=dias===null?"Sem venc.":dias<0?"Vencido":dias===0?"Hoje":dias+"d";
   return React.createElement(Cd,{style:{padding:0,overflow:"hidden"}},
@@ -40774,7 +41234,7 @@ function ModuloRendaFixa({c,dispatch,taxasBCB,taxaBCBStatus}){
   var totalAt=rendaFixa.reduce(function(s,a){return s+rfCalcSaldo(a,taxasBCB);},0);
   var ganho=totalAt-totalAp;
   var isentos=rendaFixa.filter(function(a){var t=RF_TIPOS_LISTA.find(function(t){return t.k===a.tp;});return t&&t.isento;}).reduce(function(s,a){return s+rfCalcSaldo(a,taxasBCB);},0);
-  var venc30=rendaFixa.filter(function(a){var d=a.dataVenc?Math.ceil((new Date(a.dataVenc+"T12:00:00")-new Date())/86400000):null;return d!==null&&d>=0&&d<=30;}).length;
+  var venc30=rendaFixa.filter(function(a){var d=a.dataVenc?diasAteVenc(a.dataVenc):null;return d!==null&&d>=0&&d<=30;}).length;
   var tiposP=[...new Set(rendaFixa.map(function(a){return a.tp;}))];
 
   return React.createElement("div",null,
@@ -41450,6 +41910,16 @@ function gerarRelatorioGFModeloHtml(c,opts){
    com busca, filtro por tipo de ativo e exportação pra Excel — pensada pra virar rotina de
    "o que preciso ligar pro cliente essa semana pra decidir reinvestir". */
 var RF_TYPES_VENC=["cdb","lci","lca","lc","cri","cra","tesouro","deb","debi","coe"];
+/* v566 — dias de calendário até o vencimento (vence hoje = 0). Antes a conta usava meio-dia da data
+   menos a meia-noite de hoje com arredondamento para cima, e um título que vencia HOJE aparecia como
+   "1D RESTANTES". Agora compara só as datas, no fuso de São Paulo (vencimentos-core.js). */
+function diasAteVenc(iso){
+  if(!iso)return null;
+  if(iso instanceof Date){if(isNaN(iso.getTime()))return null;iso=iso.getFullYear()+"-"+String(iso.getMonth()+1).padStart(2,"0")+"-"+String(iso.getDate()).padStart(2,"0");}
+  if(typeof VencCore!=="undefined")return VencCore.diasAte(String(iso).slice(0,10));
+  var h=new Date();h.setHours(0,0,0,0);var m=String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);if(!m)return null;
+  return Math.round((new Date(+m[1],+m[2]-1,+m[3])-h)/86400000);
+}
 
 /* v530 — Datas de vencimento "à prova de formato". O import do Gorila lê a planilha com raw:true, então uma
    célula de data do Excel chega como NÚMERO SERIAL (ex.: 46310) — que antes era gravado como texto "46310"
@@ -42181,7 +42651,7 @@ function coletarVencimentosRF(clientes,taxasBCB){
       diag.rfComData++;
       if(rv.origem==="planilha")diag.rfPlanilha++;else if(rv.origem==="nome")diag.rfNome++;else diag.rfManual++;
       var dt=new Date(rv.iso+"T12:00:00");
-      var dias=Math.ceil((dt-hoje)/86400000);
+      var dias=diasAteVenc(rv.iso);
       var pr=parseProdutoRF(a);
       var emMan=c.emissorManual&&c.emissorManual[chaveVencAtivo(a)];
       var aplic=(a.qtd>0&&a.pm>0)?a.qtd*a.pm:0;
@@ -42193,7 +42663,7 @@ function coletarVencimentosRF(clientes,taxasBCB){
       var iso=normVencData(a.dataVenc);
       if(!iso){diag.nativosSemData++;return}
       var dt=new Date(iso+"T12:00:00");
-      var dias=Math.ceil((dt-hoje)/86400000);
+      var dias=diasAteVenc(iso);
       var tInfo=RF_TIPOS_LISTA.find(function(t){return t.k===a.tp});
       lista.push({id:"n_"+a.id,clienteId:c.id,cliente:c.nome,ativo:a.nm||a.tk||"Ativo RF",ativoRaw:a.nm||a.tk||"",taxaTxt:(a.taxa!=null&&a.taxa!==""?(a.indexador==="cdi"||a.indexador==="selic"?a.taxa+"% do "+String(a.indexador).toUpperCase():a.indexador==="pre"?a.taxa+"% a.a.":String(a.indexador||"").toUpperCase()+" + "+a.taxa+"%"):""),indexador:"",codigo:"",emissor:a.emissor||"",emissorManual:false,subClasse:"",aplicado:+a.valorAporte||0,ganhoPct:null,tipo:a.tp,tipoLabel:tInfo?tInfo.l:a.tp,ic:tInfo?tInfo.ic:"📄",cor:tInfo?tInfo.cor:T.t3,isento:tInfo?tInfo.isento:false,inst:a.inst||"—",valor:rfCalcSaldo(a,taxasBCB),vencDate:dt,dias:dias,fonte:"nativo",origemData:"manual",idxLabel:rfLabelIdx(a)});
     });
@@ -42581,6 +43051,191 @@ function SimuladoresView(){
   );
 }
 
+/* ════════════ v566 — AVISOS PUSH (celular e tablet do consultor) ════════════
+   O aparelho se registra em push_tokens (um documento por aparelho, com o nome escolhido).
+   A Cloud Function "vencimentosDiario" (functions/index.js) manda os avisos todo dia às 8h.
+   "pushPedido" (callable) atende os botões do Hub: teste e resumo do dia.
+   Só o e-mail do consultor grava nessas coleções (firestore.rules). Nada vai para clientes. */
+var CV_PUSH_LS="courinvest_fcm_v1";
+function cvPushAmbiente(){
+  var ua=(typeof navigator!=="undefined"&&navigator.userAgent)||"";
+  var ipadOS=/Macintosh/.test(ua)&&typeof navigator!=="undefined"&&navigator.maxTouchPoints>1;
+  var ios=/iPhone|iPad|iPod/.test(ua)||ipadOS;
+  var tablet=/iPad/.test(ua)||ipadOS||(/Android/.test(ua)&&!/Mobile/.test(ua));
+  var standalone=(typeof navigator!=="undefined"&&navigator.standalone===true)||(typeof window!=="undefined"&&window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches);
+  var temNotif=typeof Notification!=="undefined";
+  var suportado=temNotif&&typeof navigator!=="undefined"&&("serviceWorker" in navigator)&&typeof window!=="undefined"&&!!window.firebase&&!!firebase.messaging&&(function(){try{return firebase.messaging.isSupported()}catch(e){return false}})();
+  return {ua:ua,ios:ios,android:/Android/.test(ua),tablet:tablet,standalone:!!standalone,suportado:!!suportado,permissao:temNotif?Notification.permission:"indisponivel",
+    plataforma:ios?(tablet?"iPad":"iPhone"):/Android/.test(ua)?(tablet?"Tablet Android":"Celular Android"):"Computador"};
+}
+function cvPushLocal(){try{return JSON.parse(localStorage.getItem(CV_PUSH_LS)||"null")}catch(e){return null}}
+/* Pede permissão (se precisar), registra o service worker de push e grava o aparelho. Devolve o token. */
+function cvRegistrarPush(vapid,nome,email){
+  var amb=cvPushAmbiente();
+  if(amb.ios&&!amb.standalone)return Promise.reject(new Error("No iPhone e no iPad o aviso só funciona com o Hub instalado: toque em Compartilhar › Adicionar à Tela de Início e abra o Hub pelo ícone."));
+  if(!amb.suportado)return Promise.reject(new Error("Este navegador não recebe push. No Android use o Chrome; no iPhone/iPad, iOS 16.4 ou mais novo com o Hub instalado na Tela de Início."));
+  if(!vapid)return Promise.reject(new Error("Falta a chave Web Push (VAPID) do Firebase. Cole a chave no campo abaixo (passo único)."));
+  if(!window._fbDB)return Promise.reject(new Error("Sem conexão com o Firebase."));
+  var permP=Notification.permission==="granted"?Promise.resolve("granted"):Notification.requestPermission();
+  return Promise.resolve(permP).then(function(p){
+    if(p!=="granted")throw new Error(p==="denied"?"As notificações estão bloqueadas para o Hub neste aparelho. Libere em Ajustes › Notificações (iPhone/iPad) ou no cadeado da barra de endereço (Android) e tente de novo.":"Permissão de notificação não concedida.");
+    return navigator.serviceWorker.register("firebase-messaging-sw.js",{scope:"firebase-cloud-messaging-push-scope"});
+  }).then(function(reg){
+    return firebase.messaging().getToken({vapidKey:vapid,serviceWorkerRegistration:reg});
+  }).then(function(token){
+    if(!token)throw new Error("o Firebase não devolveu o código do aparelho");
+    var nm=String(nome||"").trim()||amb.plataforma;
+    var doc={token:token,email:String(email||"").toLowerCase(),nome:nm.slice(0,40),plataforma:amb.plataforma,instalado:amb.standalone,ua:amb.ua.slice(0,160),ativo:true,atualizadoEm:Date.now()};
+    return window._fbDB.collection("push_tokens").doc(token).set(doc,{merge:true}).then(function(){
+      try{localStorage.setItem(CV_PUSH_LS,JSON.stringify({token:token,t:Date.now(),nome:nm}))}catch(e){}
+      return token;
+    });
+  }).catch(function(e){
+    var m=String((e&&e.message)||e);
+    if(/permission|insufficient/i.test(m))m="O Firestore recusou o cadastro do aparelho — falta publicar o firestore.rules da v566. Detalhe: "+m;
+    else if(/404|not found|firebase-messaging-sw|bad HTTP response/i.test(m))m="Não achei o arquivo firebase-messaging-sw.js ao lado do index.html — ele vem na v566; confira se a versão foi publicada. Detalhe: "+m;
+    throw new Error(m);
+  });
+}
+var CV_PUSH_FN="https://us-central1-dashboard-courinvest.cloudfunctions.net/pushPedido";
+/* Chama a função pushPedido (teste, resumo do dia). Resposta: {status:"enviado",ok,aparelhos} ou {status:"erro"|"sem_rotina",erro}. */
+function cvPedirPush(tipo){
+  var u=window._fbAuth&&window._fbAuth.currentUser;
+  if(!u)return Promise.reject(new Error("Entre no Hub primeiro."));
+  return u.getIdToken().then(function(tok){
+    return fetch(CV_PUSH_FN,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+tok},body:JSON.stringify({data:{tipo:tipo}})});
+  }).then(function(res){
+    if(res.status===404)return {status:"sem_rotina"};
+    return res.json().then(function(j){
+      if(j&&j.result)return j.result;
+      return {status:"erro",erro:(j&&j.error&&j.error.message)||("HTTP "+res.status)};
+    },function(){return {status:res.ok?"erro":"sem_rotina",erro:"HTTP "+res.status}});
+  }).catch(function(e){
+    /* sem a função publicada o navegador costuma acusar CORS/rede */
+    return {status:"sem_rotina",erro:String((e&&e.message)||e)};
+  });
+}
+function cvListarAparelhos(){
+  if(!window._fbDB)return Promise.resolve([]);
+  return window._fbDB.collection("push_tokens").get().then(function(sn){return sn.docs.map(function(d){return Object.assign({_id:d.id},d.data())}).sort(function(a,b){return (b.atualizadoEm||0)-(a.atualizadoEm||0)})});
+}
+function cvRemoverAparelho(id){
+  if(!window._fbDB)return Promise.resolve();
+  var loc=cvPushLocal();if(loc&&loc.token===id){try{localStorage.removeItem(CV_PUSH_LS)}catch(e){}}
+  return window._fbDB.collection("push_tokens").doc(id).delete();
+}
+function cvLerStatusPush(){
+  if(!window._fbDB)return Promise.resolve(null);
+  return window._fbDB.collection("push_status").doc("vencimentos").get().then(function(sn){
+    var st=sn.exists?sn.data():null;
+    try{localStorage.setItem("courinvest_push_srv",JSON.stringify({t:Date.now(),ultima:st&&st.ultimaExecucao||0}))}catch(e){}
+    return st;
+  });
+}
+/* A rotina das 8h rodou nas últimas 36 h? Se não, o Hub continua avisando ao abrir (reserva). */
+function cvPushServidorAtivo(){
+  try{var x=JSON.parse(localStorage.getItem("courinvest_push_srv")||"null");return !!(x&&x.ultima&&(Date.now()-x.ultima)<36*3600*1000)}catch(e){return false}
+}
+
+function AvisosPushCard({data:d,dispatch:dp,itens,preview}){
+  var email=((window._fbAuth&&window._fbAuth.currentUser&&window._fbAuth.currentUser.email)||"").toLowerCase();
+  var vapid=(d.config&&d.config.fcmVapidKey)||(preview&&window._cvPreviewPush?"pre-visualizacao":"");
+  var amb=cvPushAmbiente();
+  var loc=cvPushLocal();
+  var [nome,sNome]=useState((loc&&loc.nome)||(amb.tablet?"Tablet":amb.plataforma==="Computador"?"Computador":"Celular"));
+  var [vapidTxt,sVapidTxt]=useState("");
+  var [est,sEst]=useState({tipo:"",msg:""});
+  var [ocupado,sOcupado]=useState(false);
+  var [aparelhos,sAparelhos]=useState(preview?(window._cvPreviewPush&&window._cvPreviewPush.aparelhos)||[]:null);
+  var [status,sStatus]=useState(preview?(window._cvPreviewPush&&window._cvPreviewPush.status)||null:undefined);
+  var [aberto,sAberto]=useState(!(loc&&loc.token));
+  var recarregar=function(){
+    if(preview)return;
+    cvListarAparelhos().then(sAparelhos).catch(function(e){sAparelhos([]);});
+    cvLerStatusPush().then(function(x){sStatus(x)}).catch(function(){sStatus(null)});
+  };
+  useEffect(function(){recarregar()},[]);
+  var meuToken=preview?(window._cvPreviewPush&&window._cvPreviewPush.meuToken):(loc&&loc.token);
+  var ativoAqui=!!(meuToken&&(aparelhos||[]).some(function(a){return a._id===meuToken}));
+  var ativar=function(){
+    if(preview){sEst({tipo:"ok",msg:"Pré-visualização: neste modo nada é gravado."});return}
+    sOcupado(true);sEst({tipo:"",msg:"Pedindo permissão e cadastrando este aparelho…"});
+    cvRegistrarPush(vapid,nome,email).then(function(){sEst({tipo:"ok",msg:"✅ Pronto! Este aparelho vai receber os avisos de vencimento. Toque em \"Enviar teste\" para conferir."});recarregar()})
+      .catch(function(e){sEst({tipo:"erro",msg:String((e&&e.message)||e)})}).then(function(){sOcupado(false)});
+  };
+  var pedir=function(tipo,txtOk){
+    if(preview){sEst({tipo:"ok",msg:"Pré-visualização: neste modo nada é enviado."});return}
+    sOcupado(true);sEst({tipo:"",msg:"Enviando…"});
+    cvPedirPush(tipo).then(function(r){
+      if(r.status==="enviado"){sEst({tipo:r.aparelhos?"ok":"erro",msg:r.aparelhos?txtOk+" ("+(r.ok||0)+" de "+r.aparelhos+" aparelho"+(r.aparelhos===1?"":"s")+").":"Nenhum aparelho ativado ainda. Use o passo 4 no celular e no tablet."});}
+      else if(r.status==="erro")sEst({tipo:"erro",msg:"A rotina respondeu com erro: "+(r.erro||"")});
+      else sEst({tipo:"erro",msg:"A rotina do Firebase ainda não foi publicada (passo 3). O aparelho já fica cadastrado e passa a receber assim que ela for ao ar."});
+      recarregar();
+    }).catch(function(e){sEst({tipo:"erro",msg:String((e&&e.message)||e)})}).then(function(){sOcupado(false)});
+  };
+  var remover=function(a){
+    if(preview)return;
+    if(!confirm("Parar de mandar avisos para \""+(a.nome||a.plataforma||"aparelho")+"\"?"))return;
+    cvRemoverAparelho(a._id).then(recarregar);
+  };
+  var hojeAv=(typeof VencCore!=="undefined")?VencCore.planejarAvisos(itens||[],null):[];
+  var etapaTxt={d30:"30 dias antes",d7:"7 dias antes",d0:"no dia",v1:"vencido",v3:"vencido",v7:"vencido"};
+  var quando=function(ts){if(!ts)return "—";var dt=new Date(ts);return dt.toLocaleDateString("pt-BR")+" "+dt.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});};
+  var srvOk=status&&status.ultimaExecucao&&(Date.now()-status.ultimaExecucao)<36*3600*1000;
+  var btn=function(cor){return {padding:"9px 14px",borderRadius:10,border:"1px solid "+cor+"55",background:cor+"1c",color:cor,fontSize:12,fontWeight:800,cursor:ocupado?"wait":"pointer"}};
+  var passo=function(n,ok,titulo,corpo){return (
+    <div style={{display:"flex",gap:10,padding:"8px 0",borderTop:"1px solid "+T.bdrL}}>
+      <div style={{width:22,height:22,borderRadius:11,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:800,background:ok?"rgba(16,185,129,0.15)":"var(--wa05)",color:ok?"var(--c-mint)":T.t3}}>{ok?"✓":n}</div>
+      <div style={{flex:1,minWidth:0}}><div style={{fontSize:12,fontWeight:800,color:T.t1}}>{titulo}</div><div style={{fontSize:11,color:T.t3,lineHeight:1.5,marginTop:2}}>{corpo}</div></div>
+    </div>)};
+  return (
+    <Cd style={{padding:"14px 16px",marginBottom:14,borderColor:ativoAqui?"rgba(16,185,129,0.35)":"rgba(var(--gold-rgb),0.35)"}} hov={false}>
+      <div id="cv-avisos-push" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10,flexWrap:"wrap"}}>
+        <div style={{flex:"1 1 260px",minWidth:0}}>
+          <div style={{fontSize:13,fontWeight:800,color:T.t1}}>🔔 Avisos no celular e no tablet</div>
+          <div style={{fontSize:11.5,color:T.t3,marginTop:3,lineHeight:1.5}}>Todo dia às 8h: o que vence em 30 dias, em 7 dias, no dia e o que venceu e ainda não foi reinvestido. Chega com o app fechado. Só nos seus aparelhos, nunca para o cliente.</div>
+        </div>
+        <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+          <span style={{fontSize:10.5,fontWeight:800,padding:"4px 9px",borderRadius:20,background:ativoAqui?"rgba(16,185,129,0.14)":"var(--wa05)",color:ativoAqui?"var(--c-mint)":T.t3}}>{ativoAqui?"✅ Ativo neste aparelho":"Neste aparelho: desligado"}</span>
+          <span style={{fontSize:10.5,fontWeight:800,padding:"4px 9px",borderRadius:20,background:srvOk?"rgba(16,185,129,0.14)":"rgba(224,168,92,0.14)",color:srvOk?"var(--c-mint)":"var(--c-amber)"}}>{srvOk?"Rotina das 8h: ok":"Rotina das 8h: aguardando publicação"}</span>
+          <button onClick={function(){sAberto(!aberto)}} style={{background:"transparent",border:"none",color:T.gold,fontSize:11,fontWeight:800,cursor:"pointer"}}>{aberto?"Fechar ▲":"Abrir ▼"}</button>
+        </div>
+      </div>
+      {aberto&&<div style={{marginTop:10}}>
+        {passo(1,amb.standalone||!amb.ios,amb.ios?"Instale o Hub na Tela de Início":"Use o Chrome (ou instale o app)",amb.ios?"No Safari: Compartilhar › Adicionar à Tela de Início. Abra o Hub pelo ícone novo e volte aqui. (iPhone/iPad com iOS 16.4 ou mais novo.)":"No Android: menu ⋮ › Instalar app (ou Adicionar à tela inicial). Funciona também no Chrome do computador.")}
+        {passo(2,!!vapid,"Chave Web Push do Firebase (uma vez só)",vapid?"Chave salva. Vale para todos os aparelhos.":<span>Firebase › Configurações do projeto › Cloud Messaging › Certificados push da Web › Gerar par de chaves. Cole a chave aqui:
+          <span style={{display:"flex",gap:6,marginTop:6}}><input value={vapidTxt} onChange={function(e){sVapidTxt(e.target.value)}} placeholder="Chave pública (começa com B…)" style={{flex:1,minWidth:0,padding:"7px 9px",borderRadius:8,border:"1px solid "+T.bdrL,background:T.card,color:T.t1,fontSize:11}}/>
+          <button onClick={function(){var v=vapidTxt.trim();if(v.length>40){dp({t:"CONFIG_SET",p:{key:"fcmVapidKey",value:v}});sVapidTxt("")}else sEst({tipo:"erro",msg:"Essa chave parece curta demais."})}} style={btn(T.gold)}>Salvar</button></span></span>)}
+        {passo(3,srvOk,"Rotina diária no Firebase",srvOk?"Última execução: "+quando(status.ultimaExecucao)+" · "+(status.avisosHoje||0)+" aviso(s) · entregue em "+(status.entregues||0)+" envio(s) para "+(status.aparelhos||0)+" aparelho(s).":"Publicada uma vez com \"firebase deploy\" (instruções no CHANGELOG-v566). Até lá, o Hub avisa quando é aberto.")}
+        {passo(4,ativoAqui,"Ative este aparelho",<span>
+          <span style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center",marginTop:6}}>
+            <input value={nome} onChange={function(e){sNome(e.target.value)}} placeholder="Nome do aparelho (ex.: Celular do Igor)" style={{flex:"1 1 180px",minWidth:0,padding:"8px 10px",borderRadius:8,border:"1px solid "+T.bdrL,background:T.card,color:T.t1,fontSize:12}}/>
+            <button disabled={ocupado} onClick={ativar} style={btn(T.gold)}>{ativoAqui?"🔄 Atualizar este aparelho":"🔔 Ativar notificações neste aparelho"}</button>
+          </span></span>)}
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
+          <button disabled={ocupado} onClick={function(){pedir("teste","✅ Teste enviado. Deve chegar em segundos")}} style={btn(T.cyan)}>📨 Enviar teste</button>
+          <button disabled={ocupado} onClick={function(){pedir("resumo_vencimentos","✅ Resumo de hoje enviado")}} style={btn(T.cyan)}>⏰ Mandar resumo de hoje</button>
+        </div>
+        {est.msg&&<div style={{marginTop:8,fontSize:11.5,lineHeight:1.5,color:est.tipo==="erro"?T.red:est.tipo==="ok"?"var(--c-mint)":T.t2}}>{est.msg}</div>}
+        <div style={{marginTop:12,fontSize:11,fontWeight:800,color:T.t2}}>Aparelhos que recebem · {(aparelhos||[]).length}</div>
+        {aparelhos===null?<div style={{fontSize:11,color:T.t3,marginTop:4}}>Carregando…</div>:(aparelhos.length===0?<div style={{fontSize:11,color:T.t3,marginTop:4}}>Nenhum ainda. Ative no celular e no tablet (passo 4 em cada um).</div>:aparelhos.map(function(a){return (
+          <div key={a._id} style={{display:"flex",alignItems:"center",gap:10,padding:"7px 0",borderTop:"1px solid "+T.bdrL}}>
+            <span style={{fontSize:17}}>{/iPad|Tablet/.test(a.plataforma||"")?"📟":a.plataforma==="Computador"?"💻":"📱"}</span>
+            <div style={{flex:1,minWidth:0}}><div style={{fontSize:12,fontWeight:700,color:T.t1}}>{a.nome||a.plataforma}{a._id===meuToken&&<span style={{marginLeft:6,fontSize:9.5,color:"var(--c-mint)",fontWeight:800}}>ESTE APARELHO</span>}</div><div style={{fontSize:10.5,color:T.t3}}>{a.plataforma||""} · cadastrado em {quando(a.atualizadoEm)}</div></div>
+            <button onClick={function(){remover(a)}} style={{background:"transparent",border:"1px solid "+T.bdr,borderRadius:8,color:T.t3,fontSize:10.5,padding:"4px 8px",cursor:"pointer"}}>Remover</button>
+          </div>)}))}
+        <div style={{marginTop:12,fontSize:11,fontWeight:800,color:T.t2}}>O que sairia na próxima rodada · {hojeAv.length}</div>
+        {hojeAv.length===0?<div style={{fontSize:11,color:T.t3,marginTop:4}}>Nada para avisar hoje.</div>:hojeAv.slice(0,6).map(function(av){var t=VencCore.textoAviso(av);return (
+          <div key={av.id} style={{padding:"7px 10px",marginTop:6,borderRadius:10,background:"var(--wa03)",border:"1px solid "+T.bdrL}}>
+            <div style={{fontSize:11.5,fontWeight:800,color:T.t1}}>{t.titulo}</div>
+            <div style={{fontSize:10.5,color:T.t3,marginTop:2,lineHeight:1.45}}>{t.corpo}</div>
+          </div>)})}
+        {hojeAv.length>6&&<div style={{fontSize:10.5,color:T.t3,marginTop:6}}>Acima de 4 no mesmo dia, os 3 mais urgentes saem sozinhos e o resto chega num resumo. Cada etapa chega uma vez só por título.</div>}
+      </div>}
+    </Cd>
+  );
+}
+
 function VencimentosView({data:d,dispatch:dp,taxasBCB,taxaBCBStatus,onGoClient}){
   var [periodo,sPeriodo]=useState("90");
   var [tipoF,sTipoF]=useState("todos");
@@ -42660,7 +43315,7 @@ function VencimentosView({data:d,dispatch:dp,taxasBCB,taxaBCBStatus,onGoClient})
       var iso=op.vencIso||"";
       var dt=iso?new Date(iso+"T12:00:00"):new Date();
       var hoje0=new Date();hoje0.setHours(0,0,0,0);
-      var dias=Math.ceil((dt-hoje0)/86400000);
+      var dias=iso?diasAteVenc(iso):0;
       filaReinvestir.push({id:"op_"+c.id+"_"+chave,clienteId:c.id,cliente:c.nome,ativo:op.ativo||chave,ativoRaw:op.ativo||"",tipo:op.tipo||"cdb",tipoLabel:op.tipoLabel||"Renda fixa",ic:op.ic||"📄",inst:op.inst||"—",valor:op.valor||0,vencDate:dt,dias:dias,fonte:"acompanhamento",origemData:"acompanhamento",chave:chave,saiuDaCarteira:true,emissor:op.emissor||"",taxaTxt:"",codigo:"",idxLabel:null,isento:false,ganhoPct:null,aplicado:0,_st:op.status||"contatar",_dest:op.destino||""});
     });
   });
@@ -42676,7 +43331,10 @@ function VencimentosView({data:d,dispatch:dp,taxasBCB,taxaBCBStatus,onGoClient})
 
   var vencidos=todos.filter(function(v){return v.dias<0});
   var venc30=todos.filter(function(v){return v.dias>=0&&v.dias<=30});
+  var venc60=todos.filter(function(v){return v.dias>=0&&v.dias<=60});
   var venc90=todos.filter(function(v){return v.dias>=0&&v.dias<=90});
+  /* v566: itens no formato do vencimentos-core (mesma base da Cloud Function das 8h) para a prévia dos avisos */
+  var itensAviso=React.useMemo(function(){return (typeof VencCore!=="undefined")?VencCore.coletarItens(d.cl||[],null):[];},[d.cl]);
   var valorTotal=todos.reduce(function(s,v){return s+v.valor},0);
   var tiposPresentes=[...new Set(todos.map(function(v){return v.tipo}))];
 
@@ -42731,11 +43389,14 @@ function VencimentosView({data:d,dispatch:dp,taxasBCB,taxaBCBStatus,onGoClient})
       </div>
 
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10,marginBottom:18}}>
-        <KCard label="Vencidos" valor={String(vencidos.length)} sub={fm(vencidos.reduce(function(s,v){return s+v.valor},0))} cor={T.red} ic="⛔" compact onClick={function(){sPeriodo("vencidos")}}/>
+        <KCard label="Vencidos sem reinvestir" valor={String(filaReinvestir.length)} sub={fm(filaReinvestir.reduce(function(s,v){return s+(v.valor||0)},0))} cor={T.red} ic="⛔" compact onClick={function(){sPeriodo("vencidos")}}/>
         <KCard label="Vence em 30 dias" valor={String(venc30.length)} sub={fm(venc30.reduce(function(s,v){return s+v.valor},0))} cor={"#E0A85C"} ic="⏰" compact onClick={function(){sPeriodo("30")}}/>
+        <KCard label="Vence em 60 dias" valor={String(venc60.length)} sub={fm(venc60.reduce(function(s,v){return s+v.valor},0))} cor={"#C9A155"} ic="🗓️" compact onClick={function(){sPeriodo("60")}}/>
         <KCard label="Vence em 90 dias" valor={String(venc90.length)} sub={fm(venc90.reduce(function(s,v){return s+v.valor},0))} cor={T.cyan} ic="📅" compact onClick={function(){sPeriodo("90")}}/>
         <KCard label="Total monitorado" valor={fm(valorTotal)} sub={todos.length+" ativo"+(todos.length!==1?"s":"")+" ao todo"} cor={T.gold} ic="💰" compact onClick={function(){sPeriodo("todos")}}/>
       </div>
+
+      <AvisosPushCard data={d} dispatch={dp} itens={itensAviso} preview={!!window._cvPreview}/>
 
       <Cd style={{padding:"14px 16px",marginBottom:14,borderColor:filaReinvestir.length?"rgba(185,28,28,0.35)":T.bdr}} hov={false}>
         <div style={{fontSize:13,fontWeight:800,color:T.t1,marginBottom:4}}>Fila até confirmar o reinvestimento · {filaReinvestir.length}</div>
@@ -43857,6 +44518,25 @@ function cvMontarPreview(){
       {id:"c2",instituicao:"Clear",tipo:"informe",rotulo:"Informe de rendimentos — Clear",origem:"carteira",status:"conferido",nota:""}
     ]}
   };
+  /* v566: ?vencdemo=1 — vencimentos fictícios para a tela de Vencimentos e os avisos (dados inventados) */
+  if(/[?&]vencdemo=1(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
+    paula.nome="Patrícia Nogueira";allan.nome="Alberto Ramos";marcos.nome="Marcelo Teixeira";
+    paula._ativosImport=[
+      {tk:"CDB BANCO AURORA 104% CDI",nm:"CDB 104% CDI BANCO AURORA "+iso(0).split("-").reverse().join("/"),tp:"cdb",inst:"XP Investimentos",posR:62400,qtd:1,pm:50000,venc:iso(0)},
+      {tk:"LCA BANCO CAMPO 93% CDI",nm:"LCA 93% CDI BANCO CAMPO",tp:"lca",inst:"BTG Pactual",posR:38150,venc:iso(6)},
+      {tk:"CAIXA XP",nm:"Saldo em conta",tp:"caixa",inst:"XP Investimentos",posR:5200}
+    ];
+    allan._ativosImport=[
+      {tk:"CRI LOGISTICA SUL IPCA+6,1%",nm:"CRI LOGÍSTICA SUL IPCA + 6.1%",tp:"cri",inst:"Itaú",posR:91800,venc:iso(28)},
+      {tk:"TESOURO IPCA+ 2029",nm:"Tesouro IPCA+ 2029",tp:"tesouro",inst:"Itaú",posR:120500,venc:iso(52)},
+      {tk:"DEB ENERGIA NORTE 12,4% a.a.",nm:"DEB ENERGIA NORTE 12.4% a.a.",tp:"deb",inst:"Itaú",posR:44300,venc:iso(83)}
+    ];
+    allan.vencOperacional={"CDB BANCO VALE 112% CDI|Itaú":{status:"contatar",destino:"",vencIso:iso(-3),ativo:"CDB 112% CDI Banco Vale",tipo:"cdb",tipoLabel:"CDB",ic:"🏦",inst:"Itaú",valor:57300,emissor:"Banco Vale",atualizadoEm:new Date().toISOString()}};
+    marcos._ativosImport=[{tk:"LCI BANCO HORIZONTE 95% CDI",nm:"LCI 95% CDI BANCO HORIZONTE",tp:"lci",inst:"Inter",posR:26700,venc:iso(14)}];
+    window._cvPreviewPush={meuToken:"demo_celular",
+      aparelhos:[{_id:"demo_celular",nome:"Celular do Igor",plataforma:"iPhone",atualizadoEm:Date.now()-2*3600*1000},{_id:"demo_tablet",nome:"Tablet",plataforma:"Tablet Android",atualizadoEm:Date.now()-26*3600*1000}],
+      status:{ultimaExecucao:new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate(),8,0).getTime(),avisosHoje:4,entregues:8,aparelhos:2}};
+  }
   if(/[?&]ficha=controle(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
     var dv=new Date(hoje.getFullYear()+2,hoje.getMonth(),hoje.getDate());
     var isoViagem=dv.getFullYear()+"-"+String(dv.getMonth()+1).padStart(2,"0")+"-"+String(dv.getDate()).padStart(2,"0");
@@ -43871,8 +44551,20 @@ function cvMontarPreview(){
     ];
     ana.controleFinanceiro={taxaMensalEstimada:0.9,reservaMinima:0,meses:{}};
   }
+  /* v567: ?famdemo=1 — família fictícia (casal + empresa) para a lista agrupada e a aba Família (dados inventados) */
+  var famDemo=[];
+  if(/[?&]famdemo=1(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
+    var fg={grupoFamiliarId:"prev_fam_rob_g",grupoFamiliarNome:"Família Moreira"};
+    var gr=function(fim,rent){return {periods:[{p:"Último Mês",rent:rent,cdi:0.0089,ipca:0.0033}],dataIni:"2026-11-01",dataFim:fim,importedAt:Date.now()}};
+    famDemo=[
+      Object.assign({id:"prev_fam_rob",nome:"Roberto Moreira",grupoFamiliarPrincipal:true,tabelaFee:"gp4",email:"roberto.moreira@example.com",emailAcesso:"roberto.moreira@example.com",acessoClienteAtivo:false,status:"ativo",risco:"Moderado",sv:["patrimonio"],txGestao:0.15,pat:1840000,patGorila:1840000,_ativosTs:Date.now()-7*86400000,_gorilaRent:gr("2026-11-24",0.0094),_ativosImport:[{tk:"CDB DEMO 112%",nm:"CDB Demo 112% CDI",tp:"cdb",inst:"XP Investimentos",posR:1840000}]},fg),
+      Object.assign({id:"prev_fam_ren",nome:"Renata Moreira",status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"gp4",txGestao:0.15,pat:760000,patGorila:760000,_ativosTs:Date.now()-5*86400000,_gorilaRent:gr("2026-11-26",0.0112),_ativosImport:[{tk:"LCA DEMO 95%",nm:"LCA Demo 95% CDI",tp:"lca",inst:"BTG Pactual",posR:760000}]},fg),
+      Object.assign({id:"prev_fam_emp",nome:"RM Participações Ltda",isPJ:true,status:"ativo",risco:"Moderado",sv:["patrimonio"],tabelaFee:"gp4",txGestao:0.125,pat:2310000,patGorila:2310000,_ativosTs:Date.now()-21*86400000,_gorilaRent:gr("2026-11-10",0.0081),_ativosImport:[{tk:"FUNDO DEMO RF",nm:"Fundo Demo Renda Fixa",tp:"fundo_rf",inst:"Itaú",posR:2310000}]},fg),
+      {id:"prev_casal_jc",nome:"Jonas e Clara Teixeira",status:"ativo",risco:"Moderado",tipoCli:"casal",sv:["patrimonio","planejamento"],feeFixo:600,txGestao:0.5,pat:520000,patGorila:520000,_ativosTs:Date.now()-2*86400000,_gorilaRent:gr("2026-11-30",0.0101),conjuge:{nome:"Clara Teixeira",patGorila:310000,_ativosImport:[]},_ativosImport:[{tk:"TESOURO DEMO",nm:"Tesouro Demo IPCA+ 2032",tp:"tesouro",inst:"XP Investimentos",posR:520000}]}
+    ];
+  }
   return {
-    cl:[ana,bruno,carla,elena,erika,marcos,paula,allan,erikaL],
+    cl:[ana,bruno,carla,elena,erika,marcos,paula,allan,erikaL].concat(famDemo),
     it:[
       {id:"i1",cid:"prev_ana",data:"2026-07-01",txt:"Revisão de carteira"},
       {id:"i2",cid:"prev_carla",data:iso(-5),txt:"Relatório de outubro"},
@@ -43971,6 +44663,8 @@ function App({authUser,preview}){
     return{cl:iC,it:iI,lds:[],fin:{entradas:[],despesas:[]},parceiros:{parceiros:[],indicacoes:[]},vistaLearning:[],ag:[],tpAg:TIPOS_AGENDA_DEFAULT.slice(),overviewMercado:{},config:{}};
   })();
   const[d,dp]=useReducer(rd,initState);
+  /* v567: lista atual de clientes para as contas de família (taxa somada, relatório e painel da família) */
+  window._cvTodosClientes=d.cl;
 
   /* === TAXAS BCB — carregadas uma vez, passadas para todos os componentes === */
   const[taxasBCB,sTaxasBCB]=useState(null);
@@ -44495,42 +45189,38 @@ function App({authUser,preview}){
   const[vapidTxt,sVapidTxt]=useState("");
   var fcmVapid=(d.config&&d.config.fcmVapidKey)||"";
   const registrarPushFCM=function(silencioso){
-    var falha=function(m){if(!silencioso)sFcmEst({status:"erro",msg:m});return null};
-    var ua=navigator.userAgent||"";
-    var ios=/iPhone|iPad|iPod/.test(ua),standalone=(window.navigator.standalone===true)||(window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches);
-    if(ios&&!standalone)return falha("No iPhone o push só funciona com o app instalado: toque em Compartilhar › Adicionar à Tela de Início e abra o Hub por esse ícone.");
-    if(typeof Notification==="undefined"||!("serviceWorker" in navigator)||!window.firebase||!firebase.messaging||!firebase.messaging.isSupported())return falha("Este navegador não suporta push. Use o Chrome (Android/computador) ou instale o app na Tela de Início (iPhone).");
-    if(Notification.permission!=="granted")return falha("Permita as notificações deste site primeiro.");
-    if(!fcmVapid)return falha("Falta a chave Web Push (VAPID) do Firebase — cole-a no campo abaixo.");
-    if(!window._fbDB)return falha("Sem conexão com o Firebase.");
-    return navigator.serviceWorker.register("firebase-messaging-sw.js",{scope:"firebase-cloud-messaging-push-scope"}).then(function(reg){
-      return firebase.messaging().getToken({vapidKey:fcmVapid,serviceWorkerRegistration:reg});
-    }).then(function(token){
-      if(!token)throw new Error("o Firebase não devolveu o código do aparelho");
-      var u=(window._fbAuth&&window._fbAuth.currentUser)||{};
-      return window._fbDB.collection("push_tokens").doc(token).set({token:token,email:u.email||"",plataforma:ios?"iOS":/Android/.test(ua)?"Android":"Computador",ua:ua.slice(0,160),atualizadoEm:Date.now()},{merge:true}).then(function(){
-        try{localStorage.setItem("courinvest_fcm_v1",JSON.stringify({token:token,t:Date.now()}))}catch(e){}
-        sFcmEst({status:"ok",msg:""});return token;
-      });
-    }).catch(function(e){
-      var m=String((e&&e.message)||e);
-      if(/permission|insufficient/i.test(m))m="O Firestore bloqueou a gravação em push_tokens — adicione a regra do README (passo 5). Detalhe: "+m;
-      else if(/404|not found|firebase-messaging-sw/i.test(m))m="Não achei o arquivo firebase-messaging-sw.js ao lado do index.html — suba-o no GitHub (passo 4 do README). Detalhe: "+m;
-      return falha(m);
-    });
+    /* v566: usa o mesmo cadastro da aba Vencimentos (cvRegistrarPush), com nome do aparelho */
+    var u=(window._fbAuth&&window._fbAuth.currentUser)||{};
+    var loc=cvPushLocal();
+    return cvRegistrarPush(fcmVapid,(loc&&loc.nome)||cvPushAmbiente().plataforma,u.email||"").then(function(token){sFcmEst({status:"ok",msg:""});return token;})
+      .catch(function(e){if(!silencioso)sFcmEst({status:"erro",msg:String((e&&e.message)||e)});return null;});
   };
   const enviarTestePush=function(){
-    var u=(window._fbAuth&&window._fbAuth.currentUser)||{};
-    window._fbDB.collection("push_fila").add({titulo:"🔔 Teste do Courinvest Hub",corpo:"Se esta mensagem chegou, o push no celular está funcionando.",criadoEm:Date.now(),por:u.email||""})
-      .then(function(){sFcmEst({status:"ok",msg:"Teste enviado — deve chegar em alguns segundos."})})
-      .catch(function(e){sFcmEst({status:"erro",msg:"Não consegui pedir o teste: "+((e&&e.message)||e)})});
+    /* v566: pela função pushPedido (mesmo botão da aba Vencimentos) */
+    cvPedirPush("teste").then(function(r){
+      if(r.status==="enviado")sFcmEst({status:"ok",msg:"Teste enviado — deve chegar em alguns segundos."});
+      else sFcmEst({status:"ok",msg:r.status==="sem_rotina"?"Aparelho cadastrado. O envio começa quando a rotina do Firebase for publicada.":"Não consegui pedir o teste: "+(r.erro||"")});
+    });
   };
   React.useEffect(function(){
     if(pushPerm!=="granted"||!fcmVapid)return;
     var rec=null;try{rec=JSON.parse(localStorage.getItem("courinvest_fcm_v1")||"null")}catch(e){}
     if(rec&&rec.t&&(Date.now()-rec.t)<7*864e5){sFcmEst({status:"ok",msg:""});return}
-    registrarPushFCM(true);
+    /* v566: só renova sozinho um aparelho que já foi ativado antes (o primeiro cadastro é no botão, com nome) */
+    if(rec&&rec.token)registrarPushFCM(true);
   },[pushPerm,fcmVapid]);
+  /* v566: com o Hub aberto, o aviso chega aqui (o navegador não mostra sozinho em primeiro plano) */
+  React.useEffect(function(){
+    if(preview||pushPerm!=="granted"||!window.firebase||!firebase.messaging)return;
+    var un=null;
+    try{if(firebase.messaging.isSupported()&&cvPushLocal())un=firebase.messaging().onMessage(function(p){var n=(p&&p.notification)||{},dd=(p&&p.data)||{};_showPushNotif(n.title||dd.titulo||"Courinvest Hub",n.body||dd.corpo||"",(dd.tag||"courinvest-fg"));});}catch(e){console.warn("[push] onMessage",e)}
+    try{if(!preview)cvLerStatusPush().catch(function(){});}catch(e){}
+    return function(){try{un&&un()}catch(e){}};
+  },[pushPerm]);
+  /* v566: link do aviso abre direto a aba (?pg=vencimentos) */
+  React.useEffect(function(){
+    try{var m=(location.search||"").match(/[?&]pg=([a-zA-Z]+)/);if(m&&navItems.some(function(n){return n.id===m[1]}))sPg(m[1]);}catch(e){}
+  },[]);
 
   const pedirPermissaoPush=function(){
     if(typeof Notification==="undefined")return;
@@ -44546,7 +45236,7 @@ function App({authUser,preview}){
   /* Dispara push para alertas urgentes não lidos (roda 1x por dia ao abrir o app) */
   React.useEffect(function(){
     if(pushPerm!=="granted")return;
-    if(fcmEst.status==="ok")return; /* v547: com o push de verdade ativo, o servidor já avisa — evita aviso duplicado ao abrir o app */
+    if(fcmEst.status==="ok"&&cvPushServidorAtivo())return; /* v566: só deixa para o servidor quando a rotina das 8h rodou nas últimas 36 h; senão o Hub avisa ao abrir (reserva) */
     var urgentes=notsReais.filter(function(n){
       return !n.lido&&["rent_negativa","concentracao","vencimento_rf","reajuste_ipca"].indexOf(n.tipo)>=0;
     });
@@ -44691,7 +45381,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v564</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>No Rebalanceamento, escolha em quais classes vai o aporte (ex.: só Renda Variável). As outras classes ficam como estão. BDRs (ex.: MSFT34) agora têm grupo próprio em Renda Variável, separado de Ações.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>v567</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -45033,7 +45723,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '564';
+  var SW_VERSION = '567';
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [

@@ -11,8 +11,13 @@
  */
 
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const nodemailer = require("nodemailer");
+const admin = require("firebase-admin");
+const VencCore = require("./vencimentos-core.js");
+
+if (!admin.apps.length) admin.initializeApp();
 
 const GMAIL_APP_PASSWORD = defineSecret("GMAIL_APP_PASSWORD");
 
@@ -172,3 +177,147 @@ exports.enviarRelatorioEmail = onCall(
     }
   }
 );
+
+/* =====================================================================
+ * v566 — Avisos de vencimento no celular e no tablet (Firebase Cloud Messaging)
+ * ---------------------------------------------------------------------
+ * Todo dia às 8h (São Paulo) lê a base do Hub (workspaces/main + main_ativos), calcula os
+ * vencimentos de renda fixa dos clientes ativos e manda push para os aparelhos do consultor
+ * cadastrados em push_tokens (botão "Ativar notificações neste aparelho" na aba Vencimentos).
+ * pushPedido atende os botões "Enviar teste" e "Mandar resumo de hoje".
+ * Etapas: 30 dias, 7 dias, no dia e vencido sem reinvestimento (1, 3, 7 dias e depois semanal
+ * até 60 dias, enquanto o título não for marcado "Reinvestido"). Cada etapa sai uma vez só:
+ * o que já foi enviado fica em push_enviados. Nada é enviado a clientes.
+ * ===================================================================== */
+const HUB_URL = "https://courinvest67-eng.github.io/courinvest-hub/";
+const LINK_VENC = HUB_URL + "?pg=vencimentos";
+const ICONE = HUB_URL + "icon-192.png?v=557";
+
+async function carregarBaseHub(db) {
+  const [mainSnap, ativosSnap] = await Promise.all([
+    db.collection("workspaces").doc("main").get(),
+    db.collection("workspaces").doc("main_ativos").get(),
+  ]);
+  const main = mainSnap.exists ? mainSnap.data() || {} : {};
+  const ativos = ativosSnap.exists ? ativosSnap.data() || {} : {};
+  const excl = (main.config && main.config._clExcl) || {};
+  const clientes = (main.cl || []).filter((c) => c && !(excl[c.id] && excl[c.id] >= (c._updatedAt || 0)));
+  return { clientes, ativos, config: main.config || {} };
+}
+
+/* Só aparelhos do consultor (mesma whitelist do app). */
+async function carregarTokens(db) {
+  const snap = await db.collection("push_tokens").get();
+  return snap.docs
+    .map((d) => Object.assign({ _id: d.id }, d.data()))
+    .filter((t) => t.token && WHITELIST.includes(String(t.email || "").toLowerCase()) && t.ativo !== false);
+}
+
+async function enviarParaAparelhos(db, tokens, notif) {
+  if (!tokens.length) return { ok: 0, falhas: 0, removidos: 0 };
+  const msg = {
+    tokens: tokens.map((t) => t.token),
+    notification: { title: notif.titulo, body: notif.corpo },
+    webpush: {
+      headers: { Urgency: "high", TTL: String(20 * 3600) },
+      notification: { title: notif.titulo, body: notif.corpo, icon: ICONE, badge: ICONE, tag: notif.tag || "courinvest", renotify: false, data: { link: notif.link || LINK_VENC } },
+      fcmOptions: { link: notif.link || LINK_VENC },
+    },
+    data: { link: notif.link || LINK_VENC, tipo: notif.tipo || "vencimento" },
+  };
+  const res = await admin.messaging().sendEachForMulticast(msg);
+  let removidos = 0;
+  const lixo = [];
+  res.responses.forEach((r, i) => {
+    if (r.success) return;
+    const code = (r.error && r.error.code) || "";
+    console.warn("[push] falhou para", tokens[i].nome || tokens[i].plataforma || "aparelho", code);
+    if (/registration-token-not-registered|invalid-registration-token|invalid-argument/.test(code)) lixo.push(tokens[i]._id);
+  });
+  for (const id of lixo) {
+    await db.collection("push_tokens").doc(id).delete().catch(() => {});
+    removidos++;
+    const i = tokens.findIndex((t) => t._id === id);
+    if (i >= 0) tokens.splice(i, 1); /* não tenta de novo nas próximas notificações da mesma rodada */
+  }
+  return { ok: res.successCount, falhas: res.failureCount, removidos };
+}
+
+async function rodarAvisosVencimento(opts) {
+  const db = admin.firestore();
+  const hoje = VencCore.hojeISO(new Date());
+  const { clientes, ativos } = await carregarBaseHub(db);
+  const itens = VencCore.coletarItens(clientes, ativos, hoje);
+  const candidatos = VencCore.planejarAvisos(itens, null);
+  const enviados = {};
+  if (candidatos.length) {
+    const refs = candidatos.map((a) => db.collection("push_enviados").doc(a.id));
+    for (let i = 0; i < refs.length; i += 100) {
+      const snaps = await db.getAll(...refs.slice(i, i + 100));
+      snaps.forEach((s) => { if (s.exists) enviados[s.id] = true; });
+    }
+  }
+  const avisos = VencCore.planejarAvisos(itens, enviados);
+  const tokens = await carregarTokens(db);
+  const notifs = VencCore.montarNotificacoes(avisos, { max: 4 });
+  let ok = 0, falhas = 0, removidos = 0, gravados = 0;
+  for (const n of notifs) {
+    const r = await enviarParaAparelhos(db, tokens, n);
+    ok += r.ok; falhas += r.falhas; removidos += r.removidos;
+    if (r.ok > 0) {
+      const batch = db.batch();
+      n.ids.forEach((id) => {
+        const av = avisos.find((a) => a.id === id);
+        batch.set(db.collection("push_enviados").doc(id), {
+          etapa: av ? av.etapa : "", vencIso: av ? av.item.vencIso : "", clienteId: av ? av.item.clienteId : "",
+          enviadoEm: Date.now(), dia: hoje,
+        });
+        gravados++;
+      });
+      await batch.commit();
+    }
+  }
+  const resumo = VencCore.resumir(itens);
+  const status = {
+    ultimaExecucao: Date.now(), dia: hoje, origem: (opts && opts.origem) || "agendado",
+    itens: itens.length, avisosHoje: avisos.length, notificacoes: notifs.length,
+    entregues: ok, falhas, tokensRemovidos: removidos, aparelhos: tokens.length, registrados: gravados,
+    resumo: { vencidos: resumo.vencidos.n, hoje: resumo.hoje.n, d30: resumo.d30.n, d90: resumo.d90.n },
+  };
+  await db.collection("push_status").doc("vencimentos").set(status);
+  console.log("[vencimentos]", JSON.stringify(status));
+  return status;
+}
+
+exports.vencimentosDiario = onSchedule(
+  { schedule: "0 8 * * *", timeZone: "America/Sao_Paulo", region: "us-central1", retryCount: 1, memory: "256MiB" },
+  async () => { await rodarAvisosVencimento({ origem: "agendado" }); }
+);
+
+/* Pedidos do próprio Hub (botões da aba Vencimentos), só do e-mail do consultor:
+ * { tipo: "teste" } → push de teste; { tipo: "resumo_vencimentos" } → resumo do dia agora;
+ * { tipo: "rodar_avisos" } → roda a rotina das 8h na hora (respeita o "já avisado").
+ * É uma função "callable" (HTTPS) e não um gatilho do Firestore, para não depender da região do banco. */
+exports.pushPedido = onCall({ region: "us-central1", cors: true }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "É preciso estar autenticado.");
+  const email = String((request.auth.token && request.auth.token.email) || "").toLowerCase();
+  if (!WHITELIST.includes(email)) throw new HttpsError("permission-denied", "Usuário não autorizado.");
+  const pedido = request.data || {};
+  const db = admin.firestore();
+  try {
+    if (pedido.tipo === "rodar_avisos") return Object.assign({ status: "enviado" }, await rodarAvisosVencimento({ origem: "manual" }));
+    const tokens = await carregarTokens(db);
+    let notif;
+    if (pedido.tipo === "resumo_vencimentos") {
+      const { clientes, ativos } = await carregarBaseHub(db);
+      notif = VencCore.resumoDoDia(VencCore.coletarItens(clientes, ativos, VencCore.hojeISO(new Date())));
+    } else {
+      notif = { titulo: "🔔 Teste do Courinvest Hub", corpo: "Se esta mensagem chegou, os avisos de vencimento estão funcionando neste aparelho.", tag: "teste", tipo: "teste" };
+    }
+    const r = await enviarParaAparelhos(db, tokens, notif);
+    return { status: "enviado", ok: r.ok, falhas: r.falhas, removidos: r.removidos, aparelhos: tokens.length };
+  } catch (e) {
+    console.error("[pushPedido]", e);
+    throw new HttpsError("internal", String((e && e.message) || e).slice(0, 300));
+  }
+});
