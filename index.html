@@ -283,12 +283,13 @@ document.addEventListener("DOMContentLoaded", function() {
   }, 4000);
 });
 </script>
-<script>var CV_VERSAO="573";</script>
-<script src="couri-core.js?v=573"></script>
-<script src="portal-core.js?v=573"></script>
-<script src="cotacoes-core.js?v=573"></script>
-<script src="vencimentos-core.js?v=573"></script>
-<script src="familia-core.js?v=573"></script>
+<script>var CV_VERSAO="574";</script>
+<script src="couri-core.js?v=574"></script>
+<script src="portal-core.js?v=574"></script>
+<script src="cotacoes-core.js?v=574"></script>
+<script src="vencimentos-core.js?v=574"></script>
+<script src="familia-core.js?v=574"></script>
+<script src="envio-core.js?v=574"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -536,6 +537,49 @@ const feeMensalBRL=function(c){
    (ex.: 0.01) no container com o conteúdo é capturada pelo html2canvas no render, gerando
    um PDF "lavado"/quase invisível — por isso é o WRAPPER que fica de tamanho zero, não o
    conteúdo que fica com opacidade baixa. */
+/* v574: espera um quadro de tela, mas sem travar com o app em segundo plano (lá o rAF não roda). */
+const _esperarQuadroPdf=function(){
+  return new Promise(function(r){
+    var feito=false,ok=function(){if(!feito){feito=true;r();}};
+    try{requestAnimationFrame(function(){requestAnimationFrame(ok);});}catch(_e){}
+    setTimeout(ok,200);
+  });
+};
+/* v574: monta o relatório num iframe escondido, só com ele dentro (ver ctl.isolado no gerador). */
+const _montarIframePdf=function(html){
+  return new Promise(function(resolve,reject){
+    var ifr=document.createElement("iframe");
+    ifr.setAttribute("aria-hidden","true");ifr.setAttribute("tabindex","-1");
+    ifr.style.cssText="position:fixed;top:0;left:-10000px;width:800px;height:1200px;border:0;visibility:visible;z-index:-1;pointer-events:none;";
+    var feito=false;
+    var falhar=function(e){if(feito)return;feito=true;try{if(ifr.parentNode)ifr.parentNode.removeChild(ifr);}catch(_e){}reject(e);};
+    var limite=setTimeout(function(){falhar(new Error("iframe não carregou"));},15000);
+    document.body.appendChild(ifr);
+    try{
+      var idoc=ifr.contentDocument;
+      if(!idoc)throw new Error("iframe sem documento");
+      idoc.open();
+      idoc.write('<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;background:#fff}</style></head><body><div id="cv-pdf-raiz" style="width:800px;background:#fff;"></div></body></html>');
+      idoc.close();
+      var raiz=idoc.getElementById("cv-pdf-raiz");
+      raiz.innerHTML=html;
+      void raiz.offsetHeight;
+      ifr.style.height=Math.max(1200,Math.ceil(raiz.scrollHeight)+50)+"px";
+      /* fontes do relatório (@import do Google Fonts) e imagens: espera até 6s, depois segue */
+      var esperas=[];
+      try{if(idoc.fonts&&idoc.fonts.ready)esperas.push(idoc.fonts.ready);}catch(_fErr){}
+      Array.prototype.forEach.call(raiz.querySelectorAll("img"),function(im){
+        if(!im.complete)esperas.push(new Promise(function(ok){im.addEventListener("load",ok);im.addEventListener("error",ok);}));
+      });
+      Promise.race([Promise.all(esperas),new Promise(function(ok){setTimeout(ok,6000);})]).then(function(){
+        return _esperarQuadroPdf();
+      }).then(function(){
+        if(feito)return;feito=true;clearTimeout(limite);
+        resolve({iframe:ifr,container:raiz});
+      }).catch(falhar);
+    }catch(e){clearTimeout(limite);falhar(e);}
+  });
+};
 const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeArquivoDownload,ctl){
   var wrapper=null;
   ctl=ctl||{ping:Date.now(),abort:false,motivo:""};
@@ -543,7 +587,8 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
     if(typeof window.html2canvas==="undefined"||!window.jspdf||typeof window.jspdf.jsPDF==="undefined"){
       console.warn("[PDF] html2canvas/jsPDF não carregaram.");ctl.motivo="as bibliotecas de PDF não carregaram (bloqueador de scripts ou internet)";return null;
     }
-    if(!window._fbStorage){console.warn("[PDF] Firebase Storage indisponível (verifique se o Storage está habilitado no projeto Firebase).");ctl.motivo="Firebase Storage indisponível";return null;}
+    var _storPdf=ctl.storage||window._fbStorage; /* v574: a pré-visualização passa um armazenamento de teste */
+    if(!_storPdf&&!nomeArquivoDownload){console.warn("[PDF] Firebase Storage indisponível (verifique se o Storage está habilitado no projeto Firebase).");ctl.motivo="Firebase Storage indisponível";return null;}
     /* HISTÓRICO (v389→v394): usávamos o html2pdf.js, que captura o relatório inteiro numa
        tacada só como UM canvas gigante (chegava a ~50 mil pixels de altura em scale:2, pra um
        relatório de várias páginas). Testamos 4 hipóteses pro erro "InvalidStateError:
@@ -576,13 +621,27 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
       '<style>.bg-pattern,.bg-dots,.cv-cover-pattern,.cv-toc-pattern{background-image:none!important}'
       +'.cv-page{min-height:unset!important;height:auto!important}<\/style><\/head>'
     );
-    container.innerHTML=htmlSemPadroes;
-    wrapper=document.createElement("div");
-    wrapper.style.cssText="position:fixed;top:0;left:-10000px;width:800px;height:auto;overflow:visible;z-index:-1;";
-    wrapper.appendChild(container);
-    document.body.appendChild(wrapper);
-    void container.offsetHeight;
-    await new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(r);});});
+    /* v574 — RELATÓRIO NUM IFRAME ISOLADO (só no envio do relatório mensal, ctl.isolado): o html2canvas
+       copia o documento INTEIRO onde a página está a cada página capturada. Dentro do Hub isso é a tela
+       toda (lista de clientes, painel de envio…), copiada 10–30 vezes por relatório — no celular era
+       a maior parte do tempo. Num iframe só com o relatório, cada cópia é pequena. Mesmo HTML, mesma
+       largura de 800px. Se o iframe não montar, segue do jeito antigo. */
+    var _ifrPdf=null;
+    if(ctl.isolado){
+      try{_ifrPdf=await _montarIframePdf(htmlSemPadroes);}catch(_ifrErr){console.warn("[PDF] iframe isolado falhou, usando o modo antigo:",_ifrErr);_ifrPdf=null;}
+    }
+    if(_ifrPdf){
+      wrapper=_ifrPdf.iframe;container=_ifrPdf.container;
+    }else{
+      container.innerHTML=htmlSemPadroes;
+      wrapper=document.createElement("div");
+      wrapper.style.cssText="position:fixed;top:0;left:-10000px;width:800px;height:auto;overflow:visible;z-index:-1;";
+      wrapper.appendChild(container);
+      document.body.appendChild(wrapper);
+      void container.offsetHeight;
+      /* v574: rAF não roda com o app em segundo plano — o tempo limite curto deixa seguir mesmo assim */
+      await _esperarQuadroPdf();
+    }
 
     /* Cada "página" do relatório é um <div> filho direto do container (capa, sumário, cada
        página de conteúdo) — o gerarRelatorio monta o HTML como capaFinal+tocPagina+pagesHtml,
@@ -657,7 +716,9 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
     };
     try{
       /* v548: escala adaptativa — celular ou relatório longo usam 1.2 (mais leve/rápido) em vez de 1.5 */
-      var _escalaPdf=(window.innerWidth<768||pageEls.length>14)?1.2:1.5;
+      var _escalaPdf=window.EnvioCore?window.EnvioCore.escalaPdf(window.innerWidth,pageEls.length):((window.innerWidth<768||pageEls.length>14)?1.2:1.5);
+      /* v574: JPEG 0,88 (era 0,95) — texto continua nítido, o arquivo fica ~35% menor (sobe mais rápido no 4G) */
+      var _qJpeg=ctl.isolado?0.88:0.95;
       /* v567 — QUEBRA DE PÁGINA NO LUGAR CERTO (relato do Igor com print: linha do BDIF11 cortada no
          fim da página e o cabeçalho da tabela repetido POR CIMA do resto dela na página seguinte).
          Causa: os pontos de corte (bordas de linha/bloco) eram medidos no DOM da tela, mas o
@@ -688,6 +749,9 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
       for(var pi=0;pi<pageEls.length;pi++){
         if(ctl.abort){ctl.motivo=ctl.motivo||"cancelado";break;}
         ctl.pagina=pi+1;ctl.ping=Date.now();
+        /* v574: avisa a tela (pág X/Y) e devolve o controle à interface entre uma página e outra */
+        try{if(ctl.onProgresso)ctl.onProgresso(pi+1,pageEls.length,"pagina");}catch(_pgErr){}
+        if(ctl.isolado)await new Promise(function(r){setTimeout(r,0);});
         var canvas=null;
         try{
           /* scale 1.5 (era 2) — reduz em ~44% o total de pixels que o html2canvas precisa
@@ -706,7 +770,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
              "R$ 5.360,00" saindo visualmente quebrados no PDF do e-mail, apesar de saírem perfeitos
              no "Imprimir/Salvar PDF" do navegador e na tela). */
           var _layoutCopia=null;_marcarParaMedirPdf(pageEls[pi]);
-          canvas=await window.html2canvas(pageEls[pi],{scale:_escalaPdf,useCORS:true,backgroundColor:"#ffffff",onclone:function(_clonedDoc,clonedEl){_forcarTemaClaroParaCaptura(_clonedDoc);_prepararGradienteTextoParaCaptura(clonedEl);_prepararImagensQuebradasParaCaptura(clonedEl);_layoutCopia=_medirLayoutDaCopia(clonedEl);}});
+          canvas=await window.html2canvas(pageEls[pi],{scale:_escalaPdf,useCORS:true,logging:false,backgroundColor:"#ffffff",onclone:function(_clonedDoc,clonedEl){_forcarTemaClaroParaCaptura(_clonedDoc);_prepararGradienteTextoParaCaptura(clonedEl);_prepararImagensQuebradasParaCaptura(clonedEl);_layoutCopia=_medirLayoutDaCopia(clonedEl);}});
         }catch(_pageErr){
           console.warn("[PDF] Página "+pi+" falhou ao renderizar, pulando:",_pageErr);
           ctl.paginasFalhas=(ctl.paginasFalhas||0)+1;ctl.ultimoErroPagina=String((_pageErr&&_pageErr.message)||_pageErr);
@@ -752,7 +816,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
           }else{
             doc.addPage([pageW,imgH],imgH>=pageW?"p":"l");
           }
-          doc.addImage(canvas.toDataURL("image/jpeg",0.95),"JPEG",0,0,pageW,imgH);
+          doc.addImage(canvas.toDataURL("image/jpeg",_qJpeg),"JPEG",0,0,pageW,imgH);
           pagesOk++;
           adicionarLinksClicaveis(pageEls[pi],imgH);
         }else if(imgH<=pageH*1.1){
@@ -767,7 +831,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
             var _px=canvas.getContext("2d").getImageData(1,Math.floor(canvas.height/2),1,1).data;
             doc.setFillColor(_px[0],_px[1],_px[2]);doc.rect(0,0,pageW,pageH,"F");
           }catch(_corErr){}
-          doc.addImage(canvas.toDataURL("image/jpeg",0.95),"JPEG",_xRed,0,_wRed,pageH);
+          doc.addImage(canvas.toDataURL("image/jpeg",_qJpeg),"JPEG",_xRed,0,_wRed,pageH);
           pagesOk++;
         }else{
           /* Página de conteúdo mais alta que uma folha A4 (comum em Objetivos com várias metas
@@ -1082,7 +1146,7 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
                  gerada (curta ou não) em vez do A4 padrão, e sem a orientação explícita o
                  jsPDF poderia reordenar largura/altura numa fatia final mais curta que larga. */
               if(pagesOk>0)doc.addPage([pageW,fatiaImgH],fatiaImgH>=pageW?"p":"l");
-              doc.addImage(fatiaCanvas.toDataURL("image/jpeg",0.95),"JPEG",0,0,pageW,fatiaImgH);
+              doc.addImage(fatiaCanvas.toDataURL("image/jpeg",_qJpeg),"JPEG",0,0,pageW,fatiaImgH);
               pagesOk++;
               offsetConteudo+=alturaConteudoFatia;
             }
@@ -1107,12 +1171,19 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
     }
     var blob=doc.output("blob");
     window._pdfUltimoBlob=blob;
-    var ref=window._fbStorage.ref().child(pathStorage);
+    try{if(ctl.onProgresso)ctl.onProgresso(pagesOk,pageEls.length,"upload");}catch(_upErr){}
+    var ref=_storPdf.ref().child(pathStorage);
     var _metaPut={contentType:"application/pdf"};
     /* v549: ao SUBSTITUIR um PDF já enviado por e-mail, reaproveita o token do link antigo pra que o botão
        do e-mail continue funcionando (ver substituirPdfEnviado). */
     if(window._pdfTokenForcado)_metaPut.customMetadata={firebaseStorageDownloadTokens:window._pdfTokenForcado};
-    await ref.put(blob,_metaPut);
+    /* v574: grava o hash do relatório no arquivo — no próximo envio do mesmo relatório (mesmo cliente,
+       mesmo mês, nada mudou) o PDF salvo é reaproveitado em vez de gerado de novo */
+    if(ctl.hash)_metaPut.customMetadata=Object.assign({},_metaPut.customMetadata||{},{cvHash:ctl.hash});
+    /* v574: upload lento (4G fraco) não é "travado": cada pedaço enviado conta como sinal de vida pro vigia */
+    var _tarefaUp=ref.put(blob,_metaPut);
+    try{if(_tarefaUp&&typeof _tarefaUp.on==="function")_tarefaUp.on("state_changed",function(){ctl.ping=Date.now();},function(){},function(){});}catch(_onErr){}
+    await _tarefaUp;
     var url=await ref.getDownloadURL();
     return url;
   }catch(e){
@@ -1122,31 +1193,68 @@ const _gerarPdfLinkCourinvestInner=async function(pathStorage,htmlContent,nomeAr
     return null;
   }
 };
-const gerarPdfLinkCourinvest=function(pathStorage,htmlContent){
+const gerarPdfLinkCourinvest=function(pathStorage,htmlContent,opts){
+  opts=opts||{};
   return new Promise(function(resolve){
     var settled=false;
-    var ctl={ping:Date.now(),abort:false,motivo:""};
-    var t0=Date.now();
+    var ctl={ping:Date.now(),abort:false,motivo:"",storage:opts.storage||null,hash:opts.hash||"",isolado:!!opts.isolado,onProgresso:opts.onProgresso||null};
     var finish=function(v){if(settled)return;settled=true;clearInterval(vigia);window._pdfUltimoMotivo=v?"":(ctl.motivo||"falha desconhecida");resolve(v);};
     /* v548: em vez de um teto fixo de 130s (que cortava relatórios longos ou geração no celular mesmo com tudo
        andando), o vigia só desiste se NENHUMA página avançar por 90s (travou) ou se passar de 8 minutos no total.
        Ao desistir, manda cancelar a geração em andamento — antes ela seguia em segundo plano, disputando
-       processador com a próxima tentativa. */
+       processador com a próxima tentativa.
+       v574: o vigia só conta o tempo com o app ABERTO e acordado (EnvioCore.vigiaTique). No celular, ao apagar
+       a tela ou trocar de app o Android pausa a página; ao voltar, o vigia antigo via "parado há 5 min" e
+       desistia na hora (o PDF caía pro resumo ou o envio morria). Agora a geração simplesmente continua. */
+    var lim=window._cvPdfLimites||{parado:90000,total:480000};
+    var EC=window.EnvioCore;
+    var v=EC?EC.vigiaNovo(Date.now()):null,pingVisto=ctl.ping,t0=Date.now();
+    window._pdfUltimoReaproveitado=false;
     var vigia=setInterval(function(){
-      var parado=Date.now()-ctl.ping,total=Date.now()-t0;
-      if(parado>90000||total>480000){
+      var agora=Date.now(),estourou="",parado,total;
+      if(EC){
+        v=EC.vigiaTique(v,agora,typeof document==="undefined"||document.visibilityState!=="hidden",10000);
+        if(ctl.ping!==pingVisto){pingVisto=ctl.ping;v=EC.vigiaAvancou(v);}
+        estourou=EC.vigiaEstourou(v,lim.parado,lim.total);parado=v.parado;total=v.total;
+      }else{
+        parado=agora-ctl.ping;total=agora-t0;
+        estourou=parado>lim.parado?"parado":(total>lim.total?"total":"");
+      }
+      if(estourou){
         ctl.abort=true;
-        ctl.motivo=(parado>90000?"travou por "+Math.round(parado/1000)+"s":"passou de 8 minutos")+(ctl.pagina?" na página "+ctl.pagina+" de "+(ctl.total||"?"):"")+(ctl.etapa==="upload"?" durante o envio ao Storage":"");
+        ctl.motivo=(estourou==="parado"?"travou por "+Math.round(parado/1000)+"s":"passou de "+Math.round(lim.total/60000)+" minutos")+(ctl.pagina?" na página "+ctl.pagina+" de "+(ctl.total||"?"):"")+(ctl.etapa==="upload"?" durante o envio ao Storage":"");
         console.warn("[PDF] Vigia: "+ctl.motivo+" — seguindo sem o link do PDF completo.");
         finish(null);
       }
     },3000);
-    _gerarPdfLinkCourinvestInner(pathStorage,htmlContent,undefined,ctl).then(function(url){
-      finish(url);
-    }).catch(function(e){
-      ctl.motivo=ctl.motivo||String((e&&e.message)||e);
-      finish(null);
-    });
+    var gerar=function(){
+      _gerarPdfLinkCourinvestInner(pathStorage,htmlContent,undefined,ctl).then(function(url){
+        finish(url);
+      }).catch(function(e){
+        ctl.motivo=ctl.motivo||String((e&&e.message)||e);
+        finish(null);
+      });
+    };
+    /* v574: o mesmo relatório (mesmo cliente, mesmo mês, nada mudou) já tem PDF salvo? Reaproveita. */
+    var stor=ctl.storage||window._fbStorage;
+    if(ctl.hash&&stor&&EC){
+      var ref=null;
+      try{ref=stor.ref().child(pathStorage);}catch(_rErr){ref=null;}
+      if(!ref||typeof ref.getMetadata!=="function"){gerar();return;}
+      var desistiu=false;
+      var tLim=setTimeout(function(){desistiu=true;gerar();},8000);
+      ref.getMetadata().then(function(meta){
+        if(desistiu)return null;
+        if(!EC.pdfReaproveitavel(meta,ctl.hash))return null;
+        return ref.getDownloadURL();
+      }).then(function(url){
+        if(desistiu)return;clearTimeout(tLim);
+        if(url){window._pdfUltimoReaproveitado=true;console.log("[PDF] Relatório sem mudança — reaproveitando o PDF já salvo.");finish(url);}
+        else gerar();
+      }).catch(function(){if(desistiu)return;clearTimeout(tLim);gerar();});
+      return;
+    }
+    gerar();
   });
 };
 /* Variante de _gerarPdfLinkCourinvestInner que baixa o PDF direto no navegador do usuário (via
@@ -1508,13 +1616,20 @@ const gerarRelatorioHtmlHeadless=function(cliente,dadosApp,tipoRelatorio){
        60s pra terminar. Alongado junto com o timeout de gerarPdfLinkCourinvest (ver mais acima)
        depois de voltar a acontecer relato de vários clientes com o botão de PDF sumindo do e-mail
        por timeout. */
-    var timeoutId=setTimeout(function(){
+    /* v574: os 90s contam só com o app aberto e acordado (no celular, tela apagada ou outro app não conta) */
+    var _ECh=window.EnvioCore,_vh=_ECh?_ECh.vigiaNovo(Date.now()):null,_t0h=Date.now();
+    var timeoutId=setInterval(function(){
+      var estourou;
+      if(_ECh){_vh=_ECh.vigiaTique(_vh,Date.now(),document.visibilityState!=="hidden",10000);estourou=_vh.total>90000;}
+      else estourou=Date.now()-_t0h>90000;
+      if(!estourou)return;
+      clearInterval(timeoutId);
       console.warn("[Relatório] Timeout de 90s ao gerar o relatório completo em segundo plano — usando o resumo como PDF.");
       finish(null);
-    },90000);
+    },2000);
     try{
       if(typeof CD==="undefined"||typeof ReactDOM==="undefined"||typeof React==="undefined"){
-        clearTimeout(timeoutId);finish(null);return;
+        clearInterval(timeoutId);finish(null);return;
       }
       container=document.createElement("div");
       container.style.cssText="position:fixed;top:0;left:0;width:0;height:0;overflow:hidden;";
@@ -1528,14 +1643,14 @@ const gerarRelatorioHtmlHeadless=function(cliente,dadosApp,tipoRelatorio){
           onBack:function(){},
           headlessTipoRelatorio:tipoRelatorio,
           onReportReady:function(html){
-            clearTimeout(timeoutId);
+            clearInterval(timeoutId);
             finish(html||null);
           }
         })
       );
     }catch(e){
       console.warn("[Relatório] Erro ao montar ficha oculta para gerar o relatório completo:",e);
-      clearTimeout(timeoutId);
+      clearInterval(timeoutId);
       finish(null);
     }
   });
@@ -4262,6 +4377,57 @@ function Logo({sz=40,full=true}){return <div style={{display:"flex",alignItems:"
 
 const inpS={padding:"11px 14px",background:"var(--input-bg)",border:"1px solid var(--input-bdr)",borderRadius:12,color:T.t1,fontSize:14,outline:"none",width:"100%",boxSizing:"border-box",fontFamily:"'Outfit'",transition:"all 0.2s"};
 
+/* ===== v574: ENVIO DOS RELATÓRIOS QUE AGUENTA O CELULAR =====
+   cvEnvioGuarda: enquanto houver envio em andamento, pede ao aparelho para manter a tela acesa
+   (Screen Wake Lock — o Android solta ao sair do app; pede de novo ao voltar), conta as pausas
+   (app em segundo plano) para avisar na tela, pede confirmação antes de fechar a aba (computador) e
+   segura a atualização automática do app (o service worker novo recarregava a página no meio do envio). */
+var cvSessaoEnvio="s"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+var cvMesRefKeyAtual=function(){var m=new Date();m.setDate(1);m.setMonth(m.getMonth()-1);return m.getFullYear()+"-"+String(m.getMonth()+1).padStart(2,"0");};
+var cvEnvioGuarda=(function(){
+  var n=0,lock=null,pausas=0,escondidoEm=0,ouvintes=[];
+  var avisar=function(){var e={ativo:n>0,telaAcesa:!!lock,suportado:!!(typeof navigator!=="undefined"&&navigator.wakeLock),pausas:pausas,escondido:typeof document!=="undefined"&&document.visibilityState==="hidden"};ouvintes.slice().forEach(function(f){try{f(e);}catch(_e){}});};
+  var pedir=function(){
+    if(!n||lock||typeof navigator==="undefined"||!navigator.wakeLock||document.visibilityState!=="visible")return;
+    try{
+      navigator.wakeLock.request("screen").then(function(l){
+        if(!n){try{l.release();}catch(_e){}return;}
+        lock=l;
+        try{l.addEventListener("release",function(){lock=null;avisar();});}catch(_e){}
+        avisar();
+      }).catch(function(e){console.warn("[Envio] Não consegui manter a tela acesa:",e&&e.message);avisar();});
+    }catch(e){avisar();}
+  };
+  if(typeof document!=="undefined"){
+    document.addEventListener("visibilitychange",function(){
+      if(!n)return;
+      if(document.visibilityState==="hidden"){escondidoEm=Date.now();lock=null;}
+      else{if(escondidoEm){pausas++;escondidoEm=0;console.log("[Envio] App voltou ao primeiro plano — continuando o envio.");}pedir();}
+      avisar();
+    });
+    window.addEventListener("beforeunload",function(e){
+      if(!n)return;
+      e.preventDefault();e.returnValue="Há um envio de relatório em andamento. Se fechar agora, ele para no meio.";return e.returnValue;
+    });
+  }
+  return {
+    ativar:function(){n++;window._cvEnvioEmAndamento=true;if(n===1)pausas=0;pedir();avisar();},
+    desativar:function(){
+      n=Math.max(0,n-1);
+      if(!n){
+        window._cvEnvioEmAndamento=false;
+        if(lock){try{lock.release();}catch(_e){}lock=null;}
+        /* atualização do app que chegou durante o envio: recarrega agora que terminou */
+        if(window._cvRecarregarDepoisDoEnvio){window._cvRecarregarDepoisDoEnvio=false;setTimeout(function(){if(!window._cvEnvioEmAndamento)window.location.reload();},1500);}
+      }
+      avisar();
+    },
+    estado:function(){return {ativo:n>0,telaAcesa:!!lock,suportado:!!(typeof navigator!=="undefined"&&navigator.wakeLock),pausas:pausas,escondido:typeof document!=="undefined"&&document.visibilityState==="hidden"};},
+    ouvir:function(f){ouvintes.push(f);return function(){ouvintes=ouvintes.filter(function(x){return x!==f;});};}
+  };
+})();
+var cvEnviosAtivos={}; /* trava contra envio em dobro (mesmo cliente, ao mesmo tempo) */
+
 function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Configurar E-mail" do painel de envio dava erro) */
   const[dt,sDt]=useState("geral");
   /* Busca por nome — usada na aba "💰 Receita" pra filtrar as listas "Por cliente" (GP e GF) */
@@ -4280,6 +4446,13 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
   const[relEnviados,sRelEnviados]=useState({});
   const[relEnviando,sRelEnviando]=useState(null);
   const[emailStatus,sEmailStatus]=useState({}); /* {clienteId: "enviando"|"ok"|"erro"} */
+  /* v574: fila de envio guardada no aparelho (etapa de cada cliente; sobrevive a fechar o app) */
+  const[filaEnvio,sFilaEnvio]=useState(function(){try{return window.EnvioCore?window.EnvioCore.lerFila(window.localStorage,cvMesRefKeyAtual()):{mes:"",itens:{}};}catch(e){return {mes:"",itens:{}};}});
+  const[guardaEnvio,sGuardaEnvio]=useState(function(){return cvEnvioGuarda.estado();});
+  React.useEffect(function(){return cvEnvioGuarda.ouvir(sGuardaEnvio);},[]);
+  const[resumoLote,sResumoLote]=useState(null);
+  const[prepPdf,sPrepPdf]=useState({}); /* v574: ⚡ Preparar PDFs — {clienteId:{etapa,pagina,total,msg}} */
+  const[preparando,sPreparando]=useState(false);
 
   /* ===== ENVIO DE RELATÓRIO POR E-MAIL (EmailJS) =====
      Requer config em d.config.emailjs: { publicKey, serviceId, templateId }
@@ -4288,10 +4461,18 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
      "Baixar relatório em PDF" com link do Firebase Storage (não é anexo — o plano Free do
      EmailJS não suporta anexo; ver gerarPdfLinkCourinvest). Se a geração/upload do PDF falhar
      por qualquer motivo, o e-mail ainda é enviado, só sem o botão — nunca trava o envio. */
-  var sendReportEmail=function(c,tipoRel,mesRefNomeParam){
-    /* v571: pré-visualização não sobe PDF para o Storage */
-    var _gerarPdfEnvio=window._cvPreview?function(){return Promise.resolve(null);}:gerarPdfLinkCourinvest;
+  var sendReportEmail=function(c,tipoRel,mesRefNomeParam,onEtapa,soPdf){ /* v574: soPdf = só gera e salva o PDF (⚡ Preparar PDFs), sem e-mail */
+    /* v574: onEtapa(etapa,extra) mostra no painel em que pé está o envio (montando, PDF pág X/Y, e-mail).
+       O PDF é gerado num iframe isolado (bem mais rápido no celular) e, se o relatório não mudou desde
+       a última geração, o PDF já salvo é reaproveitado. */
+    var _etapa=function(et,extra){try{if(onEtapa)onEtapa(et,extra||{});}catch(_e){}};
+    var _progPdf=function(pg,tot,fase){if(fase==="upload")_etapa("subindo-pdf",{pagina:tot,total:tot});else _etapa("gerando-pdf",{pagina:pg,total:tot});};
+    /* v571: pré-visualização não sobe PDF para o Storage (v574: só para um armazenamento de teste, se houver) */
+    var _gerarPdfEnvio=window._cvPreview
+      ?(window._cvPreviewStorage?function(path,html,o){return gerarPdfLinkCourinvest(path,html,Object.assign({isolado:true,onProgresso:_progPdf},o||{},{storage:window._cvPreviewStorage}));}:function(){return Promise.resolve(null);})
+      :function(path,html,o){return gerarPdfLinkCourinvest(path,html,Object.assign({isolado:true,onProgresso:_progPdf},o||{}));};
     return new Promise(function(resolve,reject){
+      _etapa("preparando");
       var cfg=d.config&&d.config.emailjs;
       if(!cfg||!cfg.publicKey||!cfg.serviceId||!cfg.templateId){
         reject(new Error("EmailJS não configurado. Acesse Configurações → E-mail para configurar."));return;
@@ -4360,7 +4541,7 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
          pro resumo curto (o card com os KPIs) como PDF — nunca bloqueia o envio do e-mail. */
       var pathStorage="relatorios/"+c.id+"/"+mesRefArquivo+"_"+(isPlan?"gf":"gp")+".pdf";
       var tipoRelatorioCompleto=isPlan?"planejamento":"mensal";
-      var _pdfModo="nenhum",_motivoPdf="";
+      var _pdfModo="nenhum",_motivoPdf="",_enviandoEmail=false,_soPdfUrl=null;
       buscarIndicadoresMercadoVivos().then(function(vivos){
         /* Refaz o card "Panorama do Mês" com Selic/IPCA de HOJE (não o retrato salvo no overview) */
         if(vivos&&!isPlan){
@@ -4384,12 +4565,15 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
            falha momentânea) só se a 1ª tiver sido rápida; 3ª = resumo curto (leve). O resultado vira
            _pdfModo ("completo"|"resumo"|"nenhum") e é mostrado ao Igor no painel de envio. */
         var _t0=Date.now();
-        return _gerarPdfEnvio(pathStorage,htmlParaPdf).then(function(url){
+        /* v574: hash do relatório completo (sem a data de geração da capa) — se igual ao do PDF já salvo, reaproveita */
+        var _hashPdf=(_headlessOk&&window.EnvioCore)?window.EnvioCore.hashRelatorio(window.EnvioCore.normalizarParaHash(htmlParaPdf),"pdf-"+(typeof CV_VERSAO==="string"?CV_VERSAO:"")):"";
+        _etapa("gerando-pdf",{pagina:0,total:0});
+        return _gerarPdfEnvio(pathStorage,htmlParaPdf,{hash:_hashPdf}).then(function(url){
           if(url){_pdfModo=_headlessOk?"completo":"resumo";if(!_headlessOk)_motivoPdf="não consegui montar o relatório completo em segundo plano (90s)";return url;}
           _motivoPdf=window._pdfUltimoMotivo||"";
           console.warn("[E-mail] PDF completo de "+c.nome+" falhou após "+Math.round((Date.now()-_t0)/1000)+"s — motivo: "+_motivoPdf);
           var rapido=(Date.now()-_t0)<60000;
-          var p2=rapido?_gerarPdfEnvio(pathStorage,htmlParaPdf):Promise.resolve(null);
+          var p2=rapido?_gerarPdfEnvio(pathStorage,htmlParaPdf,{hash:_hashPdf}):Promise.resolve(null);
           return p2.then(function(url2){
             if(url2){_pdfModo=_headlessOk?"completo":"resumo";return url2;}
             if(window._pdfUltimoMotivo)_motivoPdf=window._pdfUltimoMotivo;
@@ -4400,6 +4584,7 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
           });
         });
       }).then(function(pdfUrl){
+        if(soPdf){_soPdfUrl=pdfUrl;return;}
         var botaoHtml=pdfUrl
           ?'<a class="cta-btn" href="'+pdfUrl+'" target="_blank" rel="noopener">'+(_pdfModo==="resumo"?'📄 Baixar Resumo do Relatório em PDF':'📄 Baixar Relatório Completo em PDF')+'</a>'
           :'<span class="cta-fallback">Entre em contato para receber o relatório completo em PDF.</span>';
@@ -4418,12 +4603,33 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
           reply_to:cfg.remetente||"",
         };
 
-        /* v571: na pré-visualização (?preview=553) nunca envia de verdade — só registra (ou chama o stub de teste) */
-        if(window._cvPreview)return (typeof window._cvPreviewEmailStub==="function"?Promise.resolve(window._cvPreviewEmailStub(cfg.serviceId,cfg.templateId,templateParams)):(console.log("[pré-visualização] e-mail NÃO enviado",templateParams.to_email),Promise.resolve()));
-        return window.emailjs.send(cfg.serviceId,cfg.templateId,templateParams);
+        _etapa("enviando-email");
+        _enviandoEmail=true;
+        /* v574: o envio só conta quando o EmailJS confirma. Sem resposta em 2 min (com o app aberto), o
+           e-mail PODE ter saído — vira "incerto": não marca enviado e não reenvia sozinho. */
+        var _envio=(function(){
+          /* v571: na pré-visualização (?preview=553) nunca envia de verdade — só registra (ou chama o stub de teste) */
+          if(window._cvPreview)return (typeof window._cvPreviewEmailStub==="function"?Promise.resolve(window._cvPreviewEmailStub(cfg.serviceId,cfg.templateId,templateParams)):(console.log("[pré-visualização] e-mail NÃO enviado",templateParams.to_email),Promise.resolve()));
+          return window.emailjs.send(cfg.serviceId,cfg.templateId,templateParams);
+        })();
+        return new Promise(function(ok,falha){
+          var EC=window.EnvioCore,vv=EC?EC.vigiaNovo(Date.now()):null,t0e=Date.now(),feito=false;
+          var limEmail=(window._cvPdfLimites&&window._cvPdfLimites.email)||120000;
+          var iv=setInterval(function(){
+            var tot;if(EC){vv=EC.vigiaTique(vv,Date.now(),document.visibilityState!=="hidden",10000);tot=vv.total;}else tot=Date.now()-t0e;
+            if(tot<=limEmail||feito)return;
+            feito=true;clearInterval(iv);
+            var er=new Error("o servidor de e-mail não respondeu em "+(limEmail>=60000?Math.round(limEmail/60000)+" min":Math.round(limEmail/1000)+"s"));er.incerto=true;falha(er);
+          },2000);
+          Promise.resolve(_envio).then(function(r){if(feito)return;feito=true;clearInterval(iv);ok(r);},function(e){if(feito)return;feito=true;clearInterval(iv);falha(e);});
+        });
       })
-        .then(function(){window._pdfMotivos=window._pdfMotivos||{};window._pdfMotivos[c.id]=(_pdfModo==="completo")?"":_motivoPdf;resolve(_pdfModo);})
-        .catch(function(e){reject(new Error("EmailJS: "+(e&&e.text||e&&e.message||JSON.stringify(e))));});
+        .then(function(){window._pdfMotivos=window._pdfMotivos||{};window._pdfMotivos[c.id]=(_pdfModo==="completo")?"":_motivoPdf;window._pdfReaproveitados=window._pdfReaproveitados||{};window._pdfReaproveitados[c.id]=!!window._pdfUltimoReaproveitado;resolve(_pdfModo);})
+        .catch(function(e){
+          var er=new Error((_enviandoEmail?"EmailJS: ":"")+(e&&e.text||e&&e.message||JSON.stringify(e)));
+          if(e&&e.incerto)er.incerto=true;
+          reject(er);
+        });
     });
   };
   /* === RESPONSIVE: detecção reativa de mobile pro Dashboard === */
@@ -4486,6 +4692,33 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
      otimista pra já marcar como enviado na hora, sem esperar o round-trip do Firestore. */
   var isEnviadoPersistido=function(c){
     return !!(c&&c.particularidades&&c.particularidades.relatorios&&c.particularidades.relatorios[mesRefKey]&&c.particularidades.relatorios[mesRefKey].publicado);
+  };
+  /* v574: fila de envio no aparelho. lerFila/gravarFila no localStorage é a fonte da verdade (lida na hora,
+     sem depender de closure velha); o estado só espelha para a tela. */
+  var filaAtualizar=function(fn){
+    var EC=window.EnvioCore;if(!EC)return null;
+    try{
+      var f=EC.lerFila(window.localStorage,mesRefKey);
+      var n=fn(f)||f;
+      EC.gravarFila(window.localStorage,n);
+      sFilaEnvio(n);
+      return n;
+    }catch(e){console.warn("[Envio] fila:",e);return null;}
+  };
+  /* v574: ao abrir — o que ficou "em andamento" de uma sessão que morreu (app fechado no meio) vira
+     interrompido (retomar com um toque) ou "pode ter saído" (se já estava enviando o e-mail). */
+  React.useEffect(function(){
+    filaAtualizar(function(f){return window.EnvioCore.recuperar(f,cvSessaoEnvio,Date.now()).fila;});
+    var iv=setInterval(function(){
+      if(cvEnvioGuarda.estado().ativo)return;
+      filaAtualizar(function(f){var r=window.EnvioCore.recuperar(f,cvSessaoEnvio,Date.now());return r.mudou?r.fila:f;});
+    },60000);
+    return function(){clearInterval(iv);};
+  },[]);
+  var itemFila=function(c){return window.EnvioCore&&filaEnvio&&filaEnvio.mes===mesRefKey?window.EnvioCore.item(filaEnvio,c.id):null;};
+  /* "enviado" = o e-mail saiu de fato: Firestore (publicado) OU o aparelho registrou a confirmação do EmailJS */
+  var isEnviado=function(c){
+    return !!(relEnviados[c.id+"-"+mesRefKey]||isEnviadoPersistido(c)||(window.EnvioCore&&filaEnvio&&filaEnvio.mes===mesRefKey&&window.EnvioCore.enviadoNaFila(filaEnvio,c.id)));
   };
   /* isAprovadoPersistido / persistirAprovado: mesmo problema do isEnviadoPersistido acima, só que
      pro status "aprovado" do painel de envio em lote — relAprovados era um useState puramente
@@ -4576,10 +4809,14 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
   };
   /* enviarRelatorioParaCliente: extrai a lógica de UM envio individual (registro no Firebase,
      abertura do PDF e disparo por e-mail/WhatsApp) pra poder ser reaproveitada tanto no envio
-     em lote quanto no botão de "reenviar" de um cliente que já está marcado como enviado. */
-  var enviarRelatorioParaCliente=function(cl,onDone){
+     em lote quanto no botão de "reenviar" de um cliente que já está marcado como enviado.
+     v574: "enviado" (tela, Firestore relatorios[mes].publicado e o aviso push do portal) só é marcado
+     DEPOIS que o EmailJS confirma que o e-mail saiu — antes marcava no clique, e um PDF travado no
+     celular deixava "✅ enviado" sem e-mail nenhum. Etapas visíveis na linha do cliente, fila guardada
+     no aparelho, tela mantida acesa e trava contra envio em dobro. Devolve uma Promise
+     {ok, motivo|erro|modoPdf} e chama onDone(resultado) no fim (sucesso ou falha). */
+  var registrarPublicado=function(cl){
     sRelEnviados(function(prev){var n=Object.assign({},prev);n[cl.id+"-"+mesRefKey]=true;return n;});
-
     /* 📢 Registrar relatório publicado no Firebase para notificação push do portal */
     try {
       if(window._fbDB&&!window._cvPreview) { /* v571: pré-visualização não grava nada */
@@ -4591,28 +4828,31 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
             if(c.id !== cl.id) return c;
             var particularidades = c.particularidades || {};
             var relatorios = Object.assign({},particularidades.relatorios || {});
-            relatorios[mesAno] = {
+            relatorios[mesAno] = Object.assign({},relatorios[mesAno]||{},{
               publicado: true,
               mes: mesAno,
               mesNome: mesRefNome,
               dtPublicacao: new Date().toISOString(),
               notificado: false
-            };
+            });
             return Object.assign({}, c, {particularidades: Object.assign({}, particularidades, {relatorios: relatorios}), _updatedAt: Date.now()});
           });
           window._fbDB.collection("workspaces").doc("main").update({cl: clientes});
         }).catch(function(e){console.warn("Rel push:", e)});
       }
     } catch(e) { console.warn("Push reg:", e); }
-
-    /* 1. Gera e abre o relatório em nova aba para salvar como PDF */
-    try{
-      var tipoRel=cl.sv&&cl.sv.includes("patrimonio")?"mensal":null;
-      if(tipoRel){
-        var evRel=new CustomEvent("courinvest:abrirRelatorio",{detail:{clienteId:cl.id,abrirPdf:true}});
-        window.dispatchEvent(evRel);
-      }
-    }catch(e){console.warn("Rel PDF:",e);}
+  };
+  var enviarRelatorioParaCliente=function(cl,onDone,opts){
+    opts=opts||{};
+    var EC=window.EnvioCore;
+    var terminou=function(r){try{if(onDone)onDone(r);}catch(_e){}return r;};
+    if(cvEnviosAtivos[cl.id])return Promise.resolve(terminou({ok:false,motivo:"ja-enviando"}));
+    if(EC){
+      var pode=EC.podeIniciar(EC.lerFila(window.localStorage,mesRefKey),cl.id,{sessao:cvSessaoEnvio,agora:Date.now(),reenvio:!!opts.reenvio,confirmouIncerto:!!opts.confirmouIncerto});
+      if(!pode.ok)return Promise.resolve(terminou({ok:false,motivo:pode.motivo}));
+    }
+    cvEnviosAtivos[cl.id]=true;
+    cvEnvioGuarda.ativar();
 
     /* 2. Canal PRIORITÁRIO: e-mail. Se o cliente tem e-mail cadastrado e o EmailJS
        está configurado, envia por e-mail e NÃO abre o WhatsApp também — evita
@@ -4623,45 +4863,124 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
     var _destCl=cvEmailsRel(cl);
     var enviaPorEmail=emailConfigurado&&_destCl.emails.length>0;
 
+    filaAtualizar(function(f){return EC.iniciar(f,cl.id,cl.nome,cvSessaoEnvio,Date.now(),enviaPorEmail?"email":"whatsapp");});
+    /* sinal de vida a cada 20s (outra aba/reabertura sabe que este envio ainda está vivo) */
+    var etapaAtual="preparando",extraAtual={};
+    var batida=setInterval(function(){filaAtualizar(function(f){return EC.etapa(f,cl.id,etapaAtual,extraAtual);});},20000);
+    var liberar=function(){clearInterval(batida);delete cvEnviosAtivos[cl.id];cvEnvioGuarda.desativar();};
+
+    /* 1. Gera e abre o relatório em nova aba para salvar como PDF */
+    try{
+      var tipoRel=cl.sv&&cl.sv.includes("patrimonio")?"mensal":null;
+      if(tipoRel){
+        var evRel=new CustomEvent("courinvest:abrirRelatorio",{detail:{clienteId:cl.id,abrirPdf:true}});
+        window.dispatchEvent(evRel);
+      }
+    }catch(e){console.warn("Rel PDF:",e);}
+
     if(enviaPorEmail){
       sEmailStatus(function(p){var n=Object.assign({},p);n[cl.id]="enviando";return n;});
-      sendReportEmail(cl,tipoRelEmail,mesRefNome)
+      var ultimaGravacao=0;
+      return sendReportEmail(cl,tipoRelEmail,mesRefNome,function(et,extra){
+        etapaAtual=et;extraAtual=extra||{};
+        /* não grava no aparelho mais que ~3x por segundo (as páginas do PDF avançam rápido no computador) */
+        var agora=Date.now();
+        if(et==="gerando-pdf"&&extraAtual.pagina&&extraAtual.pagina<extraAtual.total&&agora-ultimaGravacao<300)return;
+        ultimaGravacao=agora;
+        filaAtualizar(function(f){return EC.etapa(f,cl.id,et,extraAtual);});
+      })
         .then(function(modoPdf){
+          /* só aqui, com o EmailJS confirmando, vira "enviado" */
+          registrarPublicado(cl);
+          filaAtualizar(function(f){return EC.concluir(f,cl.id,modoPdf,Date.now());});
           sEmailStatus(function(p){var n=Object.assign({},p);n[cl.id]=(modoPdf==="completo")?"ok":(modoPdf==="resumo"?"ok-resumo":"ok-sempdf");return n;});
           console.log("[E-mail] Enviado para",cl.nome,_destCl.texto);
+          return {ok:true,modoPdf:modoPdf};
+        },function(e){
+          var msg=String((e&&e.message)||e||"falha desconhecida");
+          if(e&&e.incerto)filaAtualizar(function(f){return EC.incerto(f,cl.id,msg,Date.now());});
+          else filaAtualizar(function(f){return EC.falhar(f,cl.id,msg,Date.now());});
+          sEmailStatus(function(p){var n=Object.assign({},p);n[cl.id]=(e&&e.incerto?"incerto:":"erro:")+msg;return n;});
+          console.warn("[E-mail] Erro",cl.nome,":",msg);
+          return {ok:false,erro:msg,incerto:!!(e&&e.incerto)};
         })
-        .catch(function(e){
-          sEmailStatus(function(p){var n=Object.assign({},p);n[cl.id]="erro:"+e.message;return n;});
-          console.warn("[E-mail] Erro",cl.nome,":",e.message);
-        });
+        .then(function(r){liberar();return terminou(r);});
     }
 
-    /* 3. WhatsApp: só dispara se NÃO enviamos por e-mail (fallback) */
-    setTimeout(function(){
-      if(enviaPorEmail){
-        setTimeout(function(){if(onDone)onDone();},300);
-        return;
-      }
-      var waGrupo=(cl.waGrupo||"").trim();
-      var nome1=cl.nome.split(" ")[0];
-      var msg=encodeURIComponent(
-        "Olá "+nome1+"! 👋\n\n"+
-        "Seu *Relatório de "+mesRefNome+"* já está disponível! 📊\n\n"+
-        "Acesse pelo link abaixo ou solicite o PDF:\n"+
-        "👉 https://courinvest67-eng.github.io/courinvest-hub/\n\n"+
-        "Qualquer dúvida estou à disposição! 😊\n\n"+
-        "_Courinvest Consultoria em Investimentos_"
-      );
-      if(waGrupo&&waGrupo.indexOf("chat.whatsapp.com")>=0){
-        navigator.clipboard&&navigator.clipboard.writeText(decodeURIComponent(msg)).catch(function(){});
-        window.open(waGrupo,"_blank");
-      }else{
+    /* 3. WhatsApp: só dispara se NÃO enviamos por e-mail (fallback). Conta como enviado ao abrir o
+       WhatsApp com a mensagem pronta (o envio em si é o Igor quem toca); se não abrir, fica pendente. */
+    return new Promise(function(resolve){
+      setTimeout(function(){
+        var waGrupo=(cl.waGrupo||"").trim();
+        var nome1=cl.nome.split(" ")[0];
+        var msg=encodeURIComponent(
+          "Olá "+nome1+"! 👋\n\n"+
+          "Seu *Relatório de "+mesRefNome+"* já está disponível! 📊\n\n"+
+          "Acesse pelo link abaixo ou solicite o PDF:\n"+
+          "👉 https://courinvest67-eng.github.io/courinvest-hub/\n\n"+
+          "Qualquer dúvida estou à disposição! 😊\n\n"+
+          "_Courinvest Consultoria em Investimentos_"
+        );
         var tel=(cl.tel||"").replace(/\D/g,"");
-        if(tel)window.open("https://wa.me/55"+tel+"?text="+msg,"_blank");
-        else console.warn("Sem WhatsApp nem e-mail cadastrado:",cl.nome);
-      }
-      setTimeout(function(){if(onDone)onDone();},2000);
-    },500);
+        var temDestino=(waGrupo&&waGrupo.indexOf("chat.whatsapp.com")>=0)||!!tel;
+        var abriu=false;
+        try{
+          if(waGrupo&&waGrupo.indexOf("chat.whatsapp.com")>=0){
+            navigator.clipboard&&navigator.clipboard.writeText(decodeURIComponent(msg)).catch(function(){});
+            abriu=!!window.open(waGrupo,"_blank");
+          }else if(tel){
+            abriu=!!window.open("https://wa.me/55"+tel+"?text="+msg,"_blank");
+          }else console.warn("Sem WhatsApp nem e-mail cadastrado:",cl.nome);
+        }catch(e){console.warn("[WhatsApp]",e);abriu=false;}
+        var r=EC?EC.resultadoWhatsapp(temDestino,abriu):{ok:abriu,erro:abriu?"":"não abriu o WhatsApp"};
+        if(r.ok){
+          registrarPublicado(cl);
+          filaAtualizar(function(f){return EC.concluir(f,cl.id,"whatsapp",Date.now());});
+        }else{
+          filaAtualizar(function(f){return EC.falhar(f,cl.id,r.erro,Date.now());});
+        }
+        setTimeout(function(){liberar();resolve(terminou(r.ok?{ok:true,modoPdf:"whatsapp"}:{ok:false,erro:r.erro}));},r.ok?2000:300);
+      },500);
+    });
+  };
+  /* v574: envia uma lista, um cliente por vez; segue para o próximo quando o atual termina (deu certo ou
+     não). A lista inteira entra na fila do aparelho antes de começar — se o app fechar no meio, ao abrir
+     de novo aparece o que ficou faltando, com o botão Retomar. */
+  /* v574: ⚡ Preparar PDFs — gera e salva antes o PDF de quem está aprovado (de preferência no computador).
+     Na hora de enviar (até pelo celular), se o relatório não mudou, o PDF salvo é reaproveitado e o envio
+     vira só montar o relatório + mandar o e-mail. Não envia nada nem marca nada como enviado. */
+  var prepararPdfs=function(lista){
+    if(!lista||!lista.length||preparando||relEnviando)return;
+    sPreparando(true);cvEnvioGuarda.ativar();
+    var setP=function(id,v){sPrepPdf(function(p){var n=Object.assign({},p);n[id]=v;return n;});};
+    var i=0;
+    var prox=function(){
+      if(i>=lista.length){sPreparando(false);cvEnvioGuarda.desativar();return;}
+      var cl=lista[i++];
+      var sv=Array.isArray(cl.sv)?cl.sv:(cl.sv?[cl.sv]:[]);
+      var tipo=sv.includes("planejamento")&&!sv.includes("patrimonio")?"planejamento":"mensal";
+      setP(cl.id,{etapa:"preparando"});
+      sendReportEmail(cl,tipo,mesRefNome,function(et,extra){if(et!=="enviando-email")setP(cl.id,Object.assign({etapa:et},extra||{}));},true)
+        .then(function(modo){setP(cl.id,{etapa:"pronto",msg:modo==="completo"?(window._pdfUltimoReaproveitado?"📄 PDF pronto (já estava salvo)":"📄 PDF pronto"):"⚠ só deu para gerar o resumo — tente de novo no computador"});},
+              function(e){setP(cl.id,{etapa:"falhou",msg:"❌ PDF: "+String((e&&e.message)||e).slice(0,120)});})
+        .then(function(){setTimeout(prox,200);});
+    };
+    prox();
+  };
+  var enviarLista=function(lista,opts){
+    if(!lista||!lista.length)return;
+    filaAtualizar(function(f){return window.EnvioCore.enfileirar(f,lista,Date.now());});
+    cvEnvioGuarda.ativar(); /* segura a tela acesa e a atualização do app ENTRE um cliente e outro */
+    var idx=0,res={ok:0,falha:0,incerto:0};
+    var proximo=function(){
+      if(idx>=lista.length){sRelEnviando(null);cvEnvioGuarda.desativar();
+        sResumoLote((res.falha||res.incerto)?{ok:false,txt:"⚠ "+res.ok+" enviado"+(res.ok!==1?"s":"")+(res.falha?", "+res.falha+" não enviado"+(res.falha!==1?"s":"")+" (toque em “tentar de novo”)":"")+(res.incerto?", "+res.incerto+" pode"+(res.incerto!==1?"m":"")+" ter saído (confira no Gmail antes de reenviar)":"")+"."}:{ok:true,txt:"✅ "+res.ok+" relatório"+(res.ok!==1?"s":"")+" enviado"+(res.ok!==1?"s":"")+" (confirmado pelo servidor de e-mail)."});
+        return;}
+      var cl=lista[idx++];
+      sRelEnviando(cl.id);
+      enviarRelatorioParaCliente(cl,null,opts).then(function(r){if(r&&r.ok)res.ok++;else if(r&&(r.incerto||r.motivo==="incerto"))res.incerto++;else res.falha++;setTimeout(proximo,300);});
+    };
+    proximo();
   };
   /* desmarcarEnviado: reverte o status de "enviado" de um cliente pro mês de referência atual —
      tanto no estado local otimista (relEnviados) quanto no campo persistido no Firestore
@@ -4669,8 +4988,9 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
      enviado no próximo reload/sync. O cliente permanece "aprovado", pronto pra ser reenviado. */
   var desmarcarEnviado=function(c){
     sRelEnviados(function(prev){var n=Object.assign({},prev);delete n[c.id+"-"+mesRefKey];return n;});
+    filaAtualizar(function(f){return window.EnvioCore.remover(f,c.id);}); /* v574 */
     try{
-      if(window._fbDB){
+      if(window._fbDB&&!window._cvPreview){ /* v574: pré-visualização não grava */
         window._fbDB.collection("workspaces").doc("main").get().then(function(snap){
           if(!snap.exists)return;
           var data=snap.data();
@@ -4803,7 +5123,7 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
     if(c.sv&&c.sv.indexOf("patrimonio")<0&&!(c._ativosImport&&c._ativosImport.length))return false;
     return diasDesdeTs(c._ativosTs)>8;
   });
-  var relPendentesLista=clRelatorio.filter(function(c){return !(relEnviados[c.id+"-"+mesRefKey]||isEnviadoPersistido(c));});
+  var relPendentesLista=clRelatorio.filter(function(c){return !isEnviado(c);});
   var caixaParadoLista=clAtivos.filter(function(c){
     var cx=caixaByCliente[c.nome];
     return !!(cx&&cx.total>=10000&&cx.pct>=5);
@@ -4823,7 +5143,7 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
 
       {/* ===== BANNER: RELATÓRIOS MENSAIS PENDENTES ===== */}
       {clRelatorio.length>0 && !relModal && (function(){
-        var jaEnviados=clRelatorio.filter(function(c){return relEnviados[c.id+"-"+mesRefKey]||isEnviadoPersistido(c)});
+        var jaEnviados=clRelatorio.filter(function(c){return isEnviado(c)});
         var pendentes=clRelatorio.length-jaEnviados.length;
         if(pendentes===0)return null;
         return (
@@ -4835,6 +5155,8 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
               </div>
               <div style={{fontSize:11,color:T.t3}}>
                 <strong style={{color:T.t1}}>{pendentes}</strong> cliente{pendentes!==1?"s":""} aguardando revisão e envio
+                {relEnviando&&<span style={{marginLeft:8,color:T.cyan,fontWeight:700}}>· 📲 enviando agora — mantenha o Hub aberto</span>}
+                {!relEnviando&&window.EnvioCore&&filaEnvio&&filaEnvio.mes===mesRefKey&&(function(){var n=window.EnvioCore.paraRetomar(filaEnvio).length+window.EnvioCore.comEtapa(filaEnvio,["erro","incerto"]).length;return n?<span style={{marginLeft:8,color:T.gold,fontWeight:700}}>· ⚠ {n} envio{n!==1?"s":""} não concluído{n!==1?"s":""}</span>:null;})()}
                 {jaEnviados.length>0&&<span style={{marginLeft:8,color:T.green}}>· {jaEnviados.length} já enviado{jaEnviados.length!==1?"s":""} ✓</span>}
               </div>
               <div style={{fontSize:10,color:T.t3,marginTop:3}}>
@@ -4877,7 +5199,7 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
               {[
                 {l:"Total de clientes",v:clRelatorio.length,c:T.t1},
                 {l:"Aprovados",v:Object.keys(relAprovados).filter(function(k){return relAprovados[k]&&k.endsWith(mesRefKey)}).length,c:T.gold},
-                {l:"Enviados",v:clRelatorio.filter(function(c){return relEnviados[c.id+"-"+mesRefKey]||isEnviadoPersistido(c)}).length,c:T.green},
+                {l:"Enviados",v:clRelatorio.filter(function(c){return isEnviado(c)}).length,c:T.green},
               ].map(function(k,i){return (
                 <div key={i} style={{background:T.w3,borderRadius:8,padding:"10px 12px",textAlign:"center"}}>
                   <div style={{fontSize:18,fontWeight:800,color:k.c,fontFamily:"'JetBrains Mono'"}}>{k.v}</div>
@@ -4917,6 +5239,16 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
 
             {/* Botões de ação em lote */}
             <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}>
+              <button data-preparar-pdfs="1" disabled={preparando||!!relEnviando} onClick={function(){
+                var emCfg=!!(d.config&&d.config.emailjs&&d.config.emailjs.publicKey);
+                if(!emCfg){alert("Configure o e-mail (EmailJS) antes.");return;}
+                var lista=clRelatorio.filter(function(c){return (relAprovados[c.id+"-"+mesRefKey]||isAprovadoPersistido(c))&&!isEnviado(c)&&cvEmailsRel(c).emails.length>0;});
+                if(!lista.length){alert("Nenhum relatório aprovado (com e-mail) esperando envio.");return;}
+                if(!window.confirm("Preparar o PDF de "+lista.length+" relatório"+(lista.length!==1?"s":"")+" agora?\n\nNada é enviado ao cliente. Na hora de enviar (até pelo celular), o PDF pronto é reaproveitado se o relatório não mudou.\nMelhor fazer no computador."))return;
+                prepararPdfs(lista);
+              }} title="Gera e salva o PDF dos aprovados antes do envio (nada é enviado ao cliente)" style={{padding:"7px 14px",background:"transparent",border:"1px solid "+T.cyan+"66",color:T.cyan,borderRadius:8,fontSize:11,fontWeight:700,cursor:preparando?"default":"pointer"}}>
+                {preparando?"⏳ Preparando PDFs…":"⚡ Preparar PDFs"}
+              </button>
               <button onClick={function(){
                 var novo={};
                 clRelatorio.forEach(function(c){novo[c.id+"-"+mesRefKey]=true});
@@ -4934,27 +5266,53 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
                 ✕ Desmarcar todos
               </button>
               <div style={{flex:1}}/>
-              <button onClick={function(){
-                var aprovList=clRelatorio.filter(function(c){return (relAprovados[c.id+"-"+mesRefKey]||isAprovadoPersistido(c))&&!(relEnviados[c.id+"-"+mesRefKey]||isEnviadoPersistido(c))});
-                if(!aprovList.length){alert("Nenhum relatório aprovado para envio.");return;}
+              <button disabled={!!relEnviando||preparando} onClick={function(){
+                if(relEnviando||preparando)return; /* v574: um envio por vez — nada de clique duplo mandando em dobro */
+                var aprovList=clRelatorio.filter(function(c){return (relAprovados[c.id+"-"+mesRefKey]||isAprovadoPersistido(c))&&!isEnviado(c)});
+                /* v574: "pode ter saído" (app fechou durante o envio do e-mail) não entra no lote — pede conferência */
+                var _incertos=aprovList.filter(function(c){var it=itemFila(c);return it&&it.etapa==="incerto";});
+                aprovList=aprovList.filter(function(c){var it=itemFila(c);return !(it&&it.etapa==="incerto");});
+                if(!aprovList.length){alert(_incertos.length?"Os aprovados que faltam estão como “pode ter saído”. Confira no Gmail (Enviados) e use “já conferi, enviar” na linha do cliente.":"Nenhum relatório aprovado para envio.");return;}
                 /* v571: mostra para quem vai cada e-mail antes de enviar (família/casal: todos os integrantes) */
                 var _emCfg=!!(d.config&&d.config.emailjs&&d.config.emailjs.publicKey);
                 var _linhasDest=aprovList.map(function(x){var de=cvEmailsRel(x);return "• "+x.nome+": "+(de.emails.length&&_emCfg?de.texto:"(sem e-mail — WhatsApp)")+(de.invalidos.length?"  ⚠ inválido: "+de.invalidos.join(", "):"");});
                 var _invAlg=aprovList.filter(function(x){return cvEmailsRel(x).invalidos.length}).map(function(x){return x.nome});
                 if(_invAlg.length){alert("Corrija o e-mail antes de enviar:\n\n"+_invAlg.join("\n"));return;}
-                if(!window.confirm("Enviar "+aprovList.length+" relatório"+(aprovList.length!==1?"s":"")+" agora?\n\n"+_linhasDest.join("\n")))return;
-                var idx=0;
-                var enviarProximo=function(){
-                  if(idx>=aprovList.length){sRelEnviando(null);return;}
-                  var cl=aprovList[idx++];
-                  sRelEnviando(cl.id);
-                  enviarRelatorioParaCliente(cl,enviarProximo);
-                };
-                enviarProximo();
-              }} style={{padding:"7px 18px",background:relEnviando?"rgba(var(--gold-rgb),0.12)":"linear-gradient(135deg,#D4A328,#E8C158)",color:relEnviando?T.gold:"#0A1628",border:"1px solid "+T.gold,borderRadius:8,fontSize:11,fontWeight:800,cursor:"pointer"}}>
+                if(!window.confirm("Enviar "+aprovList.length+" relatório"+(aprovList.length!==1?"s":"")+" agora?\n\n"+_linhasDest.join("\n")+"\n\nMantenha o Hub aberto até concluir."+(_incertos.length?"\n\nFora do lote (pode ter saído, confira no Gmail): "+_incertos.map(function(x){return x.nome;}).join(", "):"")))return;
+                sResumoLote(null);
+                enviarLista(aprovList);
+              }} style={{padding:"7px 18px",background:relEnviando?"rgba(var(--gold-rgb),0.12)":"linear-gradient(135deg,#D4A328,#E8C158)",color:relEnviando?T.gold:"#0A1628",border:"1px solid "+T.gold,borderRadius:8,fontSize:11,fontWeight:800,cursor:relEnviando?"default":"pointer"}}>
                 {relEnviando?"⏳ Enviando...":"📧 Enviar aprovados por e-mail"}
               </button>
             </div>
+
+            {/* v574: aviso durante o envio — no celular a página precisa ficar aberta */}
+            {relEnviando&&(function(){
+              var nomeAt=(clRelatorio.find(function(x){return x.id===relEnviando;})||{}).nome||"";
+              var itAt=window.EnvioCore&&filaEnvio?window.EnvioCore.item(filaEnvio,relEnviando):null;
+              var faltam=window.EnvioCore&&filaEnvio?window.EnvioCore.comEtapa(filaEnvio,["na-fila"]).length:0;
+              return <div data-envio-banner="1" style={{position:"sticky",top:0,zIndex:5,padding:"10px 12px",marginBottom:8,background:"rgba(56,189,248,0.10)",border:"1px solid rgba(56,189,248,0.45)",borderRadius:10,fontSize:11,color:T.t1,lineHeight:1.5}}>
+                <div style={{fontWeight:800,color:T.cyan}}>📲 Enviando{nomeAt?" — "+nomeAt:""}{faltam?" · faltam "+faltam:""}</div>
+                <div style={{marginTop:2}}><strong>Mantenha o Hub aberto até concluir.</strong> {guardaEnvio.telaAcesa?"🔆 A tela fica acesa sozinha durante o envio.":"Não deixe a tela apagar nem troque de app."}</div>
+                {itAt&&<div style={{marginTop:6}}>
+                  <div style={{fontSize:10,color:T.t2}}>{window.EnvioCore.rotulo(itAt)}</div>
+                  <div style={{height:5,borderRadius:3,background:T.w3,marginTop:3,overflow:"hidden"}}><div style={{height:"100%",width:window.EnvioCore.progresso(itAt)+"%",background:T.cyan,transition:"width .3s"}}/></div>
+                </div>}
+                {guardaEnvio.pausas>0&&<div style={{marginTop:4,fontSize:10,color:T.gold}}>⏸ O app ficou em segundo plano {guardaEnvio.pausas===1?"1 vez":guardaEnvio.pausas+" vezes"} — o envio parou enquanto isso e continuou ao voltar.</div>}
+              </div>;
+            })()}
+            {/* v574: envios que o app não terminou (fechou no meio) — retomar com um toque */}
+            {!relEnviando&&(function(){
+              if(!window.EnvioCore||!filaEnvio||filaEnvio.mes!==mesRefKey)return null;
+              var ids={};window.EnvioCore.paraRetomar(filaEnvio).forEach(function(it){ids[it.id]=true;});
+              var lista=clRelatorio.filter(function(c){return ids[c.id]&&!isEnviado(c);});
+              if(!lista.length)return null;
+              return <div data-envio-retomar="1" style={{padding:"10px 12px",marginBottom:8,background:"rgba(var(--gold-rgb),0.08)",border:"1px solid "+T.gold+"66",borderRadius:10,fontSize:11,color:T.t1,lineHeight:1.5,display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+                <div style={{flex:1,minWidth:200}}><strong style={{color:T.gold}}>⚠ {lista.length} envio{lista.length!==1?"s":""} não terminou</strong> (o app fechou antes): {lista.map(function(c){return c.nome;}).join(", ")}. Nenhum desses e-mails saiu.</div>
+                <button onClick={function(){if(relEnviando||preparando)return;sResumoLote(null);enviarLista(lista);}} style={{padding:"7px 14px",background:T.gold,color:"var(--on-accent)",border:"none",borderRadius:8,fontSize:11,fontWeight:800,cursor:"pointer"}}>▶ Retomar envio</button>
+              </div>;
+            })()}
+            {!relEnviando&&resumoLote&&<div data-envio-resumo="1" style={{padding:"8px 12px",marginBottom:8,borderRadius:10,fontSize:11,fontWeight:700,background:resumoLote.ok?"rgba(45,212,160,0.08)":"rgba(239,100,97,0.08)",border:"1px solid "+(resumoLote.ok?T.green:T.red)+"55",color:resumoLote.ok?T.green:T.red}}>{resumoLote.txt}</div>}
 
             {/* Info sobre e-mail automático */}
             {d.config&&d.config.emailjs&&d.config.emailjs.publicKey?(
@@ -4972,7 +5330,7 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
               {clRelatorio.map(function(c){
                 var svArr=Array.isArray(c.sv)?c.sv:(c.sv?[c.sv]:[]);
                 var svStr=svArr.join(",");
-                var enviado=!!(relEnviados[c.id+"-"+mesRefKey]||isEnviadoPersistido(c));
+                var enviado=isEnviado(c);
                 var aprovado=!!(relAprovados[c.id+"-"+mesRefKey]||isAprovadoPersistido(c))||enviado;
                 var enviando=relEnviando===c.id;
                 var temWa=!!(c.waGrupo||c.tel);
@@ -4983,7 +5341,7 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
                 return (
                   <div key={c.id} data-rel-nome={c.nome} data-rel-tipo={svStr} style={{display:"flex",alignItems:"center",gap:10,padding:"12px 14px",background:enviado?"rgba(45,212,160,0.06)":aprovado?"rgba(var(--gold-rgb),0.06)":T.w3,borderRadius:10,border:"1px solid "+(enviado?T.green+"44":aprovado?T.gold+"44":T.bdrL),transition:"all 0.2s"}}>
                     {/* Checkbox */}
-                    <div onClick={function(){if(!enviado){var novoVal=!aprovado;sRelAprovados(function(prev){var n=Object.assign({},prev);n[c.id+"-"+mesRefKey]=novoVal;return n;});persistirAprovado([c.id],novoVal);}}} style={{width:20,height:20,borderRadius:5,border:"1.5px solid "+(enviado?T.green:aprovado?T.gold:T.bdrL),background:enviado?"rgba(45,212,160,0.2)":aprovado?T.goldD:"transparent",display:"flex",alignItems:"center",justifyContent:"center",cursor:enviado?"default":"pointer",flexShrink:0,fontSize:12}}>
+                    <div onClick={function(){if(!enviado&&!enviando){var novoVal=!aprovado;sRelAprovados(function(prev){var n=Object.assign({},prev);n[c.id+"-"+mesRefKey]=novoVal;return n;});persistirAprovado([c.id],novoVal);}}} style={{width:20,height:20,borderRadius:5,border:"1.5px solid "+(enviado?T.green:aprovado?T.gold:T.bdrL),background:enviado?"rgba(45,212,160,0.2)":aprovado?T.goldD:"transparent",display:"flex",alignItems:"center",justifyContent:"center",cursor:enviado?"default":"pointer",flexShrink:0,fontSize:12}}>
                       {enviado?"✓":aprovado?"✓":""}
                     </div>
                     {/* Avatar */}
@@ -5018,28 +5376,57 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
                           {de.invalidos.length>0&&<div style={{fontSize:9,color:T.red,marginTop:2}}>⚠ inválido: {de.invalidos.join(", ")}</div>}
                         </div>;
                       })()}
+                      {prepPdf[c.id]&&<div data-prep-pdf={prepPdf[c.id].etapa} style={{fontSize:9,marginTop:3,fontWeight:700,color:prepPdf[c.id].etapa==="falhou"?T.red:prepPdf[c.id].etapa==="pronto"?(/⚠/.test(prepPdf[c.id].msg||"")?T.gold:T.green):T.cyan}}>{prepPdf[c.id].msg||(window.EnvioCore?window.EnvioCore.rotulo(prepPdf[c.id]):"⏳")}</div>}
                     </div>
                     {/* Status */}
-                    <div style={{textAlign:"right",flexShrink:0}}>
-                      {enviando&&<div style={{fontSize:10,color:T.cyan,fontWeight:700}}>⏳ enviando...</div>}
+                    <div style={{textAlign:"right",flexShrink:0,maxWidth:isMob?124:240}}>
+                      {enviando&&(function(){
+                        /* v574: etapa real do envio (montando / PDF pág X/Y / salvando / enviando e-mail) */
+                        var it=itemFila(c);
+                        var txt=it&&window.EnvioCore.estaAtivo(it)?window.EnvioCore.rotulo(it):"⏳ enviando...";
+                        return <div data-envio-etapa={it?it.etapa:"enviando"} style={{fontSize:isMob?9:10,color:T.cyan,fontWeight:700,maxWidth:isMob?124:170,marginLeft:"auto",lineHeight:1.35}}>{txt}
+                          {it&&<div style={{height:4,borderRadius:2,background:T.w3,marginTop:3,overflow:"hidden"}}><div style={{height:"100%",width:window.EnvioCore.progresso(it)+"%",background:T.cyan,transition:"width .3s"}}/></div>}
+                        </div>;
+                      })()}
                       {enviado&&!enviando&&(
                         <div>
                           <div style={{fontSize:10,color:T.green,fontWeight:700}}>✅ enviado</div>
                           <div style={{display:"flex",gap:8,marginTop:2,justifyContent:"flex-end"}}>
                             <span onClick={function(){if(window.confirm("Desmarcar \""+c.nome+"\" como enviado?\n\nO relatório continua tendo sido enviado antes — isso só limpa o status pra você poder revisar/reenviar."))desmarcarEnviado(c);}} title="Desmarcar como enviado" style={{fontSize:9,color:T.t3,cursor:"pointer",textDecoration:"underline"}}>desmarcar</span>
                             <span onClick={function(){if(trocaPdf[c.id]&&trocaPdf[c.id].st==="gerando")return;if(window.confirm("Trocar o PDF do e-mail JÁ ENVIADO de \""+c.nome+"\" pelo relatório COMPLETO?\n\nNão reenvia o e-mail: o botão do e-mail antigo passa a abrir o relatório completo. Pode levar alguns minutos."))substituirPdfEnviado(c);}} title="Gera o relatório completo e sobrescreve o PDF que o e-mail antigo já aponta (sem reenviar)" style={{fontSize:9,color:T.gold,cursor:"pointer",textDecoration:"underline"}}>{trocaPdf[c.id]&&trocaPdf[c.id].st==="gerando"?"⏳ trocando…":"🔁 trocar PDF"}</span>
-                            <span onClick={function(){sRelEnviando(c.id);enviarRelatorioParaCliente(c,function(){sRelEnviando(null);});}} title="Enviar novamente para este cliente" style={{fontSize:9,color:T.cyan,cursor:"pointer",textDecoration:"underline"}}>reenviar</span>
+                            <span onClick={function(){
+                              /* v574: um envio por vez e confirmação — o cliente já recebeu este relatório */
+                              if(relEnviando||preparando){alert("Aguarde o envio (ou a preparação dos PDFs) em andamento terminar.");return;}
+                              if(!window.confirm("Reenviar o relatório de "+mesRefNome+" para \""+c.nome+"\"?\n\nO cliente já recebeu este relatório — vai receber de novo.\nMantenha o Hub aberto até concluir."))return;
+                              sResumoLote(null);sRelEnviando(c.id);enviarRelatorioParaCliente(c,function(){sRelEnviando(null);},{reenvio:true});
+                            }} title="Enviar novamente para este cliente" style={{fontSize:9,color:T.cyan,cursor:"pointer",textDecoration:"underline"}}>reenviar</span>
                           </div>
+                          {(function(){var it=itemFila(c);return it&&(it.etapa==="erro"||it.etapa==="incerto")?<div data-envio-erro="1" style={{fontSize:9,color:it.etapa==="erro"?T.red:T.gold,marginTop:3,maxWidth:isMob?124:220,marginLeft:"auto",lineHeight:1.35,overflowWrap:"anywhere"}}>Reenvio: {window.EnvioCore.rotulo(it)}</div>:null;})()}
                           {trocaPdf[c.id]&&<div style={{fontSize:9,lineHeight:1.35,marginTop:3,textAlign:"right",maxWidth:240,marginLeft:"auto",color:trocaPdf[c.id].st==="ok"?T.green:trocaPdf[c.id].st==="gerando"?T.cyan:trocaPdf[c.id].st==="aviso"?T.gold:T.red}}>{trocaPdf[c.id].msg}</div>}
                         </div>
                       )}
-                      {!enviado&&aprovado&&!enviando&&<div style={{fontSize:10,color:T.gold,fontWeight:700}}>✓ aprovado</div>}
-                      {!enviado&&!aprovado&&<div style={{fontSize:10,color:T.t3}}>pendente</div>}
+                      {!enviado&&!enviando&&(function(){
+                        /* v574: não enviado — erro, interrompido ou "pode ter saído": mostra o motivo e como seguir */
+                        var it=itemFila(c);
+                        if(!it||["erro","interrompido","incerto","na-fila"].indexOf(it.etapa)<0)return aprovado?<div style={{fontSize:10,color:T.gold,fontWeight:700}}>✓ aprovado</div>:null;
+                        var cor=it.etapa==="erro"?T.red:it.etapa==="na-fila"?T.t2:T.gold;
+                        var rot=window.EnvioCore.rotulo(it);
+                        return <div data-envio-etapa={it.etapa} title={rot} style={{maxWidth:isMob?124:220,marginLeft:"auto"}}>
+                          <div style={{fontSize:isMob?9:10,color:cor,fontWeight:700,lineHeight:1.35,overflowWrap:"anywhere",display:"-webkit-box",WebkitLineClamp:4,WebkitBoxOrient:"vertical",overflow:"hidden"}}>{rot}</div>
+                          {it.etapa==="na-fila"?null:<span data-envio-acao={it.etapa} onClick={function(){
+                            if(relEnviando||preparando){alert("Aguarde o envio (ou a preparação dos PDFs) em andamento terminar.");return;}
+                            var conf=it.etapa==="incerto";
+                            if(conf&&!window.confirm("O app fechou (ou o servidor não respondeu) enquanto o e-mail de \""+c.nome+"\" estava saindo — ele PODE ter sido entregue.\n\nConferiu no Gmail (Enviados) e o e-mail NÃO está lá? Então toque em OK para enviar."))return;
+                            sResumoLote(null);sRelEnviando(c.id);enviarRelatorioParaCliente(c,function(){sRelEnviando(null);},{confirmouIncerto:conf});
+                          }} style={{fontSize:9,color:T.cyan,cursor:"pointer",textDecoration:"underline"}}>{it.etapa==="incerto"?"já conferi, enviar":"tentar de novo"}</span>}
+                        </div>;
+                      })()}
+                      {!enviado&&!aprovado&&!enviando&&!itemFila(c)&&<div style={{fontSize:10,color:T.t3}}>pendente</div>}
                     </div>
                     {/* Status do e-mail */}
                     {emailStatus[c.id]&&(
-                      <div style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:5,background:(emailStatus[c.id]==="ok-resumo"||emailStatus[c.id]==="ok-sempdf")?"rgba(232,163,23,0.18)":emailStatus[c.id]==="ok"?"rgba(45,212,160,0.15)":emailStatus[c.id]==="enviando"?"rgba(56,189,248,0.15)":"rgba(239,100,97,0.15)",color:(emailStatus[c.id]==="ok-resumo"||emailStatus[c.id]==="ok-sempdf")?T.gold:emailStatus[c.id]==="ok"?T.green:emailStatus[c.id]==="enviando"?T.cyan:T.red,whiteSpace:"nowrap"}} title={(emailStatus[c.id]==="ok-resumo"||emailStatus[c.id]==="ok-sempdf")&&window._pdfMotivos&&window._pdfMotivos[c.id]?"Motivo: "+window._pdfMotivos[c.id]:undefined}>
-                        {emailStatus[c.id]==="ok-resumo"?"📧⚠ só resumo em PDF"+(window._pdfMotivos&&window._pdfMotivos[c.id]?" · "+window._pdfMotivos[c.id].slice(0,60):""):emailStatus[c.id]==="ok-sempdf"?"📧⚠ enviado SEM botão de PDF":emailStatus[c.id]==="ok"?"📧✅":emailStatus[c.id]==="enviando"?"📧⏳":"📧❌"}
+                      <div style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:5,background:(emailStatus[c.id]==="ok-resumo"||emailStatus[c.id]==="ok-sempdf"||String(emailStatus[c.id]).indexOf("incerto:")===0)?"rgba(232,163,23,0.18)":emailStatus[c.id]==="ok"?"rgba(45,212,160,0.15)":emailStatus[c.id]==="enviando"?"rgba(56,189,248,0.15)":"rgba(239,100,97,0.15)",color:(emailStatus[c.id]==="ok-resumo"||emailStatus[c.id]==="ok-sempdf"||String(emailStatus[c.id]).indexOf("incerto:")===0)?T.gold:emailStatus[c.id]==="ok"?T.green:emailStatus[c.id]==="enviando"?T.cyan:T.red,whiteSpace:"nowrap"}} title={(emailStatus[c.id]==="ok-resumo"||emailStatus[c.id]==="ok-sempdf")&&window._pdfMotivos&&window._pdfMotivos[c.id]?"Motivo: "+window._pdfMotivos[c.id]:undefined}>
+                        {String(emailStatus[c.id]).indexOf("incerto:")===0?"📧⚠ confira":emailStatus[c.id]==="ok-resumo"?"📧⚠ só resumo em PDF"+(window._pdfMotivos&&window._pdfMotivos[c.id]?" · "+window._pdfMotivos[c.id].slice(0,60):""):emailStatus[c.id]==="ok-sempdf"?"📧⚠ enviado SEM botão de PDF":emailStatus[c.id]==="ok"?"📧✅":emailStatus[c.id]==="enviando"?"📧⏳":"📧❌"}
                       </div>
                     )}
                     {/* PDF com tipo correto baseado no serviço */}
@@ -14458,9 +14845,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var fv=cvClienteRelatorio(c);if(!fv)return false;
     /* v571: garante o familia-core.js desta versão antes de montar a família (um arquivo velho em
        cache do navegador junto com o index.html novo somava os ativos da família errado) */
-    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="573")&&!_recarregou&&typeof document!=="undefined"){
+    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="574")&&!_recarregou&&typeof document!=="undefined"){
       sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
-      var _sc=document.createElement("script");_sc.src="familia-core.js?v=573&t="+Date.now();
+      var _sc=document.createElement("script");_sc.src="familia-core.js?v=574&t="+Date.now();
       _sc.onload=_sc.onerror=function(){gerarRelFamilia(tipo,true);};
       document.head.appendChild(_sc);return true;
     }
@@ -45824,7 +46211,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"573")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"574")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -46166,7 +46553,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '573'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
+  var SW_VERSION = '574'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
@@ -46266,6 +46653,8 @@ ReactDOM.createRoot(document.getElementById("root")).render(
     var refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', function(){
       if(refreshing) return;
+      /* v574: versão nova chegou no meio de um envio de relatórios — recarrega só quando o envio terminar */
+      if(window._cvEnvioEmAndamento){ window._cvRecarregarDepoisDoEnvio = true; console.log('[PWA] Novo SW ativo — recarrego depois do envio em andamento.'); return; }
       refreshing = true;
       console.log('[PWA] Novo SW ativo — recarregando...');
       window.location.reload();

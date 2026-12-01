@@ -157,7 +157,7 @@ eq("carteira só de renda fixa: DY e DoC zerados (não usa patrimônio total)", 
 eq("formato pt-BR do percentual", R.fmt(12.641), "12,64%");
 truth("ficha e relatório usam cvKpisRendaPassiva", html.indexOf("var yld=cvKpisRendaPassiva(c,enr") >= 0 && html.indexOf("var yldRel=cvKpisRendaPassiva(c,enr") >= 0);
 truth("rótulos: patrimônio em renda variável", html.indexOf("recebido / patrimônio em renda variável") >= 0 && html.indexOf("custo de aquisição em renda variável") >= 0);
-truth("barra lateral deriva a versão de CV_VERSAO, não fica em v571", html.indexOf('{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"573")}') >= 0 && html.indexOf("var CV_VERSAO=\"573\"") >= 0);
+truth("barra lateral deriva a versão de CV_VERSAO, não fica em v571", /\{"v"\+\(typeof CV_VERSAO==="string"&&CV_VERSAO\?CV_VERSAO:"\d{3}"\)\}/.test(html) && /var CV_VERSAO="\d{3}"/.test(html));
 var relY = trecho("v573: DY/DoC só sobre renda variável", "MOVIMENTAÇÕES DO PERÍODO");
 truth("relatório: sem termos internos na seção de yield", !/Gorila|importad|extrato/i.test(relY.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")));
 console.log(falhas ? falhas + " falha(s)" : "tudo ok");
