@@ -334,6 +334,33 @@
      ganho e resultado do mês; preço médio ponderado pela quantidade e rentabilidade do ativo ponderada
      pela posição. Nada se perde: a soma das posições é sempre a soma das carteiras. Ativo sem ticker
      fica como está (linha própria). */
+  /* v570: junta a rentabilidade por período de duas linhas do mesmo ativo (ver somarAtivosIguais). */
+  function ehObj(x) { return !!x && typeof x === "object"; }
+  function mesclarRent(x, y, p0, p1) {
+    var px = x._gRentPct, py = y._gRentPct, rx = x._gRentRs, ry = y._gRentRs;
+    /* formato antigo (número solto) */
+    if (!ehObj(px) && !ehObj(py) && !ehObj(rx) && !ehObj(ry)) {
+      var pct = (px != null || py != null) && p0 + p1 > 0 ? ((+px || 0) * p0 + (+py || 0) * p1) / (p0 + p1) : undefined;
+      var rs = (rx != null || ry != null) ? (+rx || 0) + (+ry || 0) : undefined;
+      return { pct: pct, rs: rs };
+    }
+    var keys = {};
+    [px, py, rx, ry].forEach(function (o) { if (ehObj(o)) for (var k in o) keys[k] = 1; });
+    var outP = {}, outR = {}, temP = false, temR = false;
+    Object.keys(keys).forEach(function (k) {
+      var vx = ehObj(rx) && typeof rx[k] === "number" ? rx[k] : null, vy = ehObj(ry) && typeof ry[k] === "number" ? ry[k] : null;
+      var qx = ehObj(px) && typeof px[k] === "number" ? px[k] : null, qy = ehObj(py) && typeof py[k] === "number" ? py[k] : null;
+      /* só soma quando os DOIS lados têm o dado do período — senão a linha ficaria com o resultado de um só */
+      if (vx !== null && vy !== null) { outR[k] = vx + vy; temR = true; }
+      if (qx !== null && qy !== null) {
+        var wx = vx !== null ? p0 - vx : p0, wy = vy !== null ? p1 - vy : p1;
+        if (!(wx > 0)) wx = p0; if (!(wy > 0)) wy = p1;
+        outP[k] = wx + wy > 0 ? (qx * wx + qy * wy) / (wx + wy) : (qx + qy) / 2; temP = true;
+      }
+    });
+    return { pct: temP ? outP : undefined, rs: temR ? outR : undefined };
+  }
+
   function somarAtivosIguais(arr) {
     var porTk = {}, out = [];
     (arr || []).forEach(function (a) {
@@ -350,14 +377,64 @@
       }
       var q0 = +cur.qtd || 0, q1 = +a.qtd || 0;
       if (q0 + q1 > 0 && (+cur.pm || +a.pm)) cur.pm = ((+cur.pm || 0) * q0 + (+a.pm || 0) * q1) / (q0 + q1);
-      if (p0 + p1 > 0 && (cur._gRentPct != null || a._gRentPct != null)) cur._gRentPct = ((+cur._gRentPct || 0) * p0 + (+a._gRentPct || 0) * p1) / (p0 + p1);
+      /* v570: _gRentPct / _gRentRs do Gorila são OBJETOS por período ({periodo, ano, 12m, 24m, início da carteira}).
+         A v568 os tratava como número e a linha somada perdia a rentabilidade do mês (o relatório caía no ganho
+         desde a compra). Agora: resultado em R$ somado por período; rentabilidade = média das duas ponderada pelo
+         valor no início do período (posição − resultado) — para o mesmo fundo/título dá a mesma taxa do Gorila. */
+      var rm = mesclarRent(cur, a, p0, p1);
+      cur._gRentPct = rm.pct; cur._gRentRs = rm.rs;
+      if (!cur._gRentPct) delete cur._gRentPct;
+      if (!cur._gRentRs) delete cur._gRentRs;
+      if (cur._gEventos || a._gEventos) { var ev = {}; [cur._gEventos || {}, a._gEventos || {}].forEach(function (e) { for (var f in e) ev[f] = (+ev[f] || 0) + (+e[f] || 0); }); cur._gEventos = ev; }
       if (p0 > 0) cur.posR = p0 + p1;
       cur.qtd = q0 + q1;
-      ["cT", "ganho", "_gRentRs", "_gEventosTot"].forEach(function (f) { if (cur[f] != null || a[f] != null) cur[f] = (+cur[f] || 0) + (+a[f] || 0); });
+      ["cT", "ganho", "_gEventosTot"].forEach(function (f) { if (cur[f] != null || a[f] != null) cur[f] = (+cur[f] || 0) + (+a[f] || 0); });
       if (a._titular && cur._titular && String(cur._titular).split(" + ").indexOf(a._titular) < 0) cur._titular = cur._titular + " + " + a._titular;
       if (cur._liquidado && !a._liquidado) cur._liquidado = false;
     });
     return out;
+  }
+
+
+  /* ===== v570: utilitários do relatório mensal ===== */
+  /* Come-cotas: só fundos de investimento abertos com tributação periódica (renda fixa, multimercado, cambial, DI/Selic,
+     crédito privado, FI-Infra NÃO incentivado). Ficam de fora: FI-Infra/debêntures incentivados (Lei 12.431, isentos
+     para pessoa física), fundos de ações (FIA), FIIs/Fiagro, ETFs, previdência, títulos públicos, CDB/LCI/LCA/CRI/CRA,
+     debêntures, ações, BDRs, caixa e exterior. */
+  var COME_COTAS_PCT_MIN = 0.15; /* mostra o aviso só se ≥ 15% do patrimônio estiver nesses fundos */
+  function norm(x) { return String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  function elegivelComeCotas(a) {
+    if (!a) return false;
+    var tp = String(a.tp || ""), nm = norm((a.nm || "") + " " + (a.tk || "")), sub = norm(a._gSubCl), cls = norm(a._gClasse);
+    if (/incentivad|12\.431|debentures? incentivad/.test(nm)) return false;
+    if (/\bfia\b|fundo de (investimento em )?acoes|\bacoes\b|\betf\b|imobiliari|\bfii\b|fiagro|previd|pgbl|vgbl/.test(nm)) return false;
+    if (["fii", "fiagro", "fip", "etf_br", "etf_int", "etf_eu", "reit", "acao", "bdr", "stock_us", "fundo_acoes", "prev", "caixa", "cripto", "ouro", "fundo_mm_intl"].indexOf(tp) >= 0) return false;
+    if (/exterior|internacional/.test(cls)) return false;
+    if (["fundo_rf", "fundo_mm", "fundo_camb", "fundo_infra"].indexOf(tp) >= 0) return true;
+    /* fundo que caiu noutro tipo pelo nome (ex.: "TESOURO SELIC FI") — o Gorila diz Sub-Classe "Fundos" */
+    if (/^fundos?$/.test(sub) && !/renda variavel/.test(cls)) return true;
+    if (/\b(fi|fic|fif|fic fi|fundo de investimento)\b/.test(nm) && /renda fixa|\brf\b|\bdi\b|selic|multimercado|credito privado|cambial/.test(nm)) return true;
+    return false;
+  }
+  function valorAtivo(a) { return +a.vA || +a.posR || ((+a.qtd || 0) * (+a.pa || 0)) || 0; }
+  /* mesIdx: 0=jan … 4=maio … 10=nov (mês do relatório). Para família, passar os ativos somados da família. */
+  function avisoComeCotas(ativos, mesIdx, minPct) {
+    var lim = typeof minPct === "number" ? minPct : COME_COTAS_PCT_MIN;
+    var tot = 0, el = 0;
+    (ativos || []).forEach(function (a) { var v = valorAtivo(a); if (!(v > 0)) return; tot += v; if (elegivelComeCotas(a)) el += v; });
+    var pct = tot > 0 ? el / tot : 0;
+    return { mostrar: (mesIdx === 4 || mesIdx === 10) && pct >= lim, pct: pct, valor: el, total: tot, limite: lim };
+  }
+  /* Números em pt-BR no texto do relatório: "+1.08%" → "+1,08%", "0.74pp" → "0,74pp", "R$ 396.6k" → "R$ 396,6k".
+     Mexe só no TEXTO (fora de tags, <style> e <script>) e só em número com ponto decimal seguido de %, pp, p.p.,
+     " pontos percentuais", k ou M — milhar "1.444,30" e atributos (width:76.8%) não são tocados. */
+  function ptBrNumerosHtml(html) {
+    var partes = String(html || "").split(/(<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]*>)/i);
+    for (var i = 0; i < partes.length; i++) {
+      if (!partes[i] || partes[i].charAt(0) === "<") continue;
+      partes[i] = partes[i].replace(/(\d)\.(\d+)(?=\s?(?:%|pp\b|p\.p\.|pontos percentuais|k\b|M\b))/g, "$1,$2");
+    }
+    return partes.join("");
   }
 
   function colapsarParaRelatorio(clientes, lista) {
@@ -371,5 +448,5 @@
     return out;
   }
 
-  return { ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
+  return { ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, elegivelComeCotas: elegivelComeCotas, avisoComeCotas: avisoComeCotas, COME_COTAS_PCT_MIN: COME_COTAS_PCT_MIN, ptBrNumerosHtml: ptBrNumerosHtml, mesclarRent: mesclarRent, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
 });

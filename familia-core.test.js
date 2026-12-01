@@ -176,4 +176,50 @@ eq("v569: ativo sem posição em R$ (ex.: dólar) → não ajusta", F.conciliarA
 /* "📥 Gorila" da ficha: extrato completo substitui a lista e atualiza a rentabilidade (não junta com a lista velha) */
 eq("v569 index.html: 📥 Gorila da ficha substitui a lista e atualiza _gorilaRent", /_extratoCompleto=!!\(isExcel&&patBruto>0&&headerRow>=0\)/.test(html) && /_gorilaRent:_grNovo\|\|null/.test(html) && /var cvGorilaRentDoAoa=function\(aoa,pv\)/.test(html), true);
 eq("v569 index.html: quadro por integrante mostra o ganho de cada um", /Ganho no mês<\/th>/.test(html) && /m\.ganhoMes/.test(html), true);
+/* ===== v570: rentabilidade do mês por ativo (dados inventados) ===== */
+function R(o){return {periodo:o[0],ano:o[1],"12m":o[2],"24m":o[3],"início da carteira":o[4]};}
+var fA = { tk: "FUNDO SELIC X", nm: "FUNDO SELIC X FI RF", tp: "fundo_rf", posR: 1000, _gRentPct: R([0.01, 0.1, 0.12, 0.2, 0.3]), _gRentRs: R([9.90, 90, 100, 150, 200]) };
+var fB = { tk: "FUNDO SELIC X", nm: "FUNDO SELIC X FI RF", tp: "fundo_rf", posR: 3000, _gRentPct: R([0.01, 0.1, 0.12, 0.2, 0.3]), _gRentRs: R([29.70, 270, 300, 450, 600]) };
+var mg = F.somarAtivosIguais([fA, fB]);
+eq("v570: ativo igual em 2 carteiras vira 1 linha", mg.length, 1);
+eq("v570: rent. continua objeto por período (não vira número)", typeof mg[0]._gRentPct === "object" && typeof mg[0]._gRentRs === "object", true);
+eq("v570: ganho do mês do ativo somado", Math.round(mg[0]._gRentRs.periodo * 100) / 100, 39.6);
+eq("v570: rent. do mês ponderada pelo valor de início", Math.round(mg[0]._gRentPct.periodo * 1e6) / 1e6, 0.01);
+var fC = { tk: "TITULO Y", posR: 500, _gRentPct: R([0.02, 0, 0, 0, 0]), _gRentRs: R([9.80, 0, 0, 0, 0]) };
+var fD = { tk: "TITULO Y", posR: 1500, _gRentPct: R([0.04, 0, 0, 0, 0]), _gRentRs: R([57.69, 0, 0, 0, 0]) };
+var m2 = F.somarAtivosIguais([fC, fD])[0];
+var i0 = 500 - 9.80, i1 = 1500 - 57.69;
+eq("v570: pesos diferentes → média ponderada pelo início", Math.round(m2._gRentPct.periodo * 1e6) / 1e6, Math.round(((0.02 * i0 + 0.04 * i1) / (i0 + i1)) * 1e6) / 1e6);
+/* soma dos ganhos por ativo = ganho da carteira (família = soma dos integrantes) */
+var memA = [{ tk: "A1", posR: 100, _gRentRs: R([1.11, 0, 0, 0, 0]) }, { tk: "C", posR: 50, _gRentRs: R([0.50, 0, 0, 0, 0]) }];
+var memB = [{ tk: "B1", posR: 70, _gRentRs: R([-0.70, 0, 0, 0, 0]) }, { tk: "C", posR: 50, _gRentRs: R([0.49, 0, 0, 0, 0]) }];
+var fam = F.somarAtivosIguais(memA.concat(memB));
+function somaG(l) { return Math.round(l.reduce(function (s, a) { return s + ((a._gRentRs || {}).periodo || 0); }, 0) * 100) / 100; }
+eq("v570: Σ ganho por ativo da família = Σ ganho dos integrantes", somaG(fam), Math.round((somaG(memA) + somaG(memB)) * 100) / 100);
+eq("v570: formato antigo (número) ainda funciona", F.somarAtivosIguais([{ tk: "Z", posR: 10, _gRentPct: 0.01, _gRentRs: 0.1 }, { tk: "Z", posR: 10, _gRentPct: 0.03, _gRentRs: 0.3 }])[0]._gRentRs, 0.4);
+/* come-cotas: só com fatia relevante (≥ 15%) em fundos que sofrem come-cotas */
+eq("v570: limite come-cotas = 15%", F.COME_COTAS_PCT_MIN, 0.15);
+eq("v570: fundo RF Selic sofre come-cotas", F.elegivelComeCotas({ tp: "fundo_rf", nm: "FUNDO X SELIC FI RF" }), true);
+eq("v570: fundo multimercado sofre", F.elegivelComeCotas({ tp: "fundo_mm", nm: "ALFA MACRO FIC FIM" }), true);
+eq("v570: FI-Infra incentivado não conta", F.elegivelComeCotas({ tp: "fundo_rf", nm: "BETA INFRA INCENTIVADO FIC FI-INFRA RF" }), false);
+eq("v570: fundo de ações (FIA) não conta", F.elegivelComeCotas({ tp: "fundo_acoes", nm: "GAMA FIA" }), false);
+eq("v570: FII / Tesouro / CDB / ação não contam", [F.elegivelComeCotas({ tp: "fii", tk: "ABCD11" }), F.elegivelComeCotas({ tp: "tesouro", tk: "LFT 2030" }), F.elegivelComeCotas({ tp: "cdb", tk: "CDB BANCO" }), F.elegivelComeCotas({ tp: "acao", tk: "ABCD3" })], [false, false, false, false]);
+var carteiraPoucoFundo = [{ tp: "tesouro", tk: "LFT", vA: 900 }, { tp: "fundo_rf", nm: "FUNDO DI FI RF", vA: 100 }];
+eq("v570: 10% em fundo → não mostra come-cotas em novembro", F.avisoComeCotas(carteiraPoucoFundo, 10).mostrar, false);
+var carteiraFundo = [{ tp: "tesouro", tk: "LFT", vA: 800 }, { tp: "fundo_rf", nm: "FUNDO DI FI RF", vA: 200 }];
+eq("v570: 20% em fundo → mostra em novembro e maio", [F.avisoComeCotas(carteiraFundo, 10).mostrar, F.avisoComeCotas(carteiraFundo, 4).mostrar], [true, true]);
+eq("v570: fora de maio/novembro → não mostra", F.avisoComeCotas(carteiraFundo, 9).mostrar, false);
+eq("v570: só FIA + FII → não mostra", F.avisoComeCotas([{ tp: "fundo_acoes", nm: "GAMA FIA", vA: 500 }, { tp: "fii", tk: "ABCD11", vA: 500 }], 10).mostrar, false);
+/* família: usa o total da família (integrante com 40% em fundo, mas família com 10% → não mostra) */
+var famCC = [{ tp: "fundo_rf", nm: "FUNDO DI FI RF", vA: 40 }, { tp: "tesouro", tk: "LFT", vA: 60 }, { tp: "tesouro", tk: "LFT B", vA: 300 }];
+eq("v570: família usa o total da família", F.avisoComeCotas(famCC, 10).mostrar, false);
+/* números com vírgula no relatório (só no texto, nunca em atributo/estilo) */
+eq("v570: 1.08% → 1,08% no texto", F.ptBrNumerosHtml('<div style="width:12.5%">+1.08% e 0.62pp</div>'), '<div style="width:12.5%">+1,08% e 0,62pp</div>');
+/* index.html: import da ficha guarda a rent. do mês por ativo e o relatório usa ela */
+eq("v570 index.html: 📥 Gorila da ficha guarda _gRentPct/_gRentRs por ativo", /_gRentPct:_rpC/.test(html) && /_gRentRs:_rsC/.test(html), true);
+eq("v570 index.html: sem dado do mês → \"—\" (não usa ganho desde a compra)", /_semDadoPer/.test(html), true);
+eq("v570 index.html: classe do relatório vem da Classe do Gorila (macroAtivo)", /var macroAtivo=function\(a\)/.test(html) && !/TP_MACRO\[a\.tp\]/.test(html), true);
+eq("v570 index.html: come-cotas passa pelo limite (avisoComeCotas)", /FamiliaCore\.avisoComeCotas\(enr,mesRef\)/.test(html), true);
+eq("v570 index.html: IFIX/Poupança não são mais números fixos", !/tipo==="mensal"\?0\.80:2\.4/.test(html) && !/tipo==="mensal"\?0\.55:/.test(html), true);
+eq("v570 index.html: TWR em R$ não é mais estimado por pat×r/(1+r)", /RENTABILIDADE TWR \(DESDE O IN[ÍI]CIO\)/.test(html), true);
 if (falhas) { console.error(falhas + " falha(s)"); process.exit(1); } else console.log("tudo ok");
