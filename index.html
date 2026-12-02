@@ -2797,8 +2797,112 @@ const svBadges=function(sv,curto){
 /* ═══ v551 — helpers de UI (somente LEITURA dos dados já existentes; não alteram cálculo, Firebase nem import) ═══ */
 /* Tipo do cliente para o selo da tabela: GP (Gestão de Patrimônio) / GF (Gestão Financeira) / Consultoria */
 const cvTiposCli=function(c){var sv=(c&&Array.isArray(c.sv))?c.sv:[];var t=[];if(sv.includes("patrimonio"))t.push("GP");if(sv.includes("planejamento"))t.push("GF");if(sv.includes("consultoria"))t.push("Consultoria");return t;};
+/* ===== v578 IMPORT NOME E EFG START =====
+   Importação (planilha, proventos, extrato no exterior, relatório) fica amarrada ao nome
+   do cliente no arquivo, comparado com o da ficha (sem acento, maiúscula, nomes parciais
+   e de família). Se não bater, a importação não segue sem confirmação explícita.
+   O extrato da EFG não traz o nome do cliente (só o nº da carteira e o CRO/gestor) — por
+   isso não se pode adivinhar o cliente pelo CRO, e o valor da EFG só entra no total quando
+   há posições EFG de fato na carteira agora (um _patrimonioEFG velho, sozinho, não soma). */
+const cvNormNomeCli=function(n){
+  return String(n||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
+    .replace(/[^a-z0-9 ]+/g," ")
+    .replace(/\b(familia|grupo familiar|grupo|sr|sra|dr|dra)\b/g," ")
+    .replace(/\s+/g," ").trim();
+};
+const CV_NOME_PARTICULA={de:1,da:1,do:1,dos:1,das:1,e:1,del:1,di:1,du:1,van:1,von:1};
+const cvTokensNomeCli=function(n){
+  return cvNormNomeCli(n).split(" ").filter(function(w){return w&&w.length>=2&&!CV_NOME_PARTICULA[w]});
+};
+const cvNomesBatem=function(nomeArq,nomeFicha){
+  var a=cvNormNomeCli(nomeArq),b=cvNormNomeCli(nomeFicha);
+  if(!a||!b)return false;
+  if(a===b)return true;
+  var ta=cvTokensNomeCli(nomeArq),tb=cvTokensNomeCli(nomeFicha);
+  if(!ta.length||!tb.length)return false;
+  if(ta.length>=2&&tb.length>=2&&ta[0]===tb[0]&&ta[ta.length-1]===tb[tb.length-1])return true;
+  var sh=ta.length<=tb.length?ta:tb,lo=ta.length<=tb.length?tb:ta;
+  if(!sh.every(function(w){return lo.indexOf(w)>=0}))return false;
+  return sh.some(function(w){return w.length>=4})||sh.length>=2;
+};
+const cvNomesDaFicha=function(c){
+  if(!c)return [];
+  var r=[];
+  if(c.nome)r.push(c.nome);
+  if(c.grupoFamiliarNome)r.push(c.grupoFamiliarNome);
+  if(c.conjuge&&c.conjuge.nome)r.push(c.conjuge.nome);
+  return r;
+};
+const cvArquivoBateComFicha=function(nomeArq,c){
+  if(!cvNormNomeCli(nomeArq))return false;
+  return cvNomesDaFicha(c).some(function(n){return cvNomesBatem(nomeArq,n)});
+};
+const cvNomeClienteDoImport=function(opt){
+  opt=opt||{};
+  var nomes=[],push=function(v){var n=String(v||"").trim();if(n&&n.length>=3&&!/^\d+$/.test(n))nomes.push(n)};
+  if(opt.nome)push(opt.nome);
+  if(opt.json){push(opt.json.cliente);push(opt.json.portfolio)}
+  if(opt.rows&&opt.rows.length){
+    for(var i=0;i<Math.min(opt.rows.length,15);i++){
+      var row=opt.rows[i]||[],a=String(row[0]||""),b=String(row[1]||"").trim();
+      if(/nome/i.test(a)&&b){push(b);break;}
+    }
+  }
+  if(opt.texto){
+    var tm=String(opt.texto).match(/Cliente\s*[:\-]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'\s.]{2,80}?)(?:\n|$)/);
+    if(tm)push(tm[1]);
+  }
+  if(opt.arquivo){
+    var base=String(opt.arquivo).split(/[\\/]/).pop().replace(/\.(xlsx|xls|pdf|csv|json|txt)$/i,"");
+    var m=base.match(/^relatorio_(.+?)_(\d{2}-\d{2}-\d{4})_(\d{2}-\d{2}-\d{4})$/i);
+    if(m)push(m[1].replace(/-/g," ").trim());
+    var m2=base.match(/^report[-_](.+?)-(\d{4}-\d{2}-\d{2})_(\d{2}-\d{2})$/i);
+    if(m2)push(m2[1].replace(/[_-]/g," ").replace(/\s+/g," ").trim());
+    var m3=base.match(/^proventos_(.+?)(?:_\d{2}-\d{2}-\d{4}.*)?$/i);
+    if(m3)push(m3[1].replace(/-/g," ").trim());
+    var m4=base.match(/consolidado[_-]?(.+?)(?:[_-]\d|[_-](?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)|$)/i);
+    if(m4)push(m4[1].replace(/[_-]/g," ").replace(/\s+/g," ").trim());
+  }
+  return nomes[0]||"";
+};
+const cvConferirNomeImport=function(nomeArq,c){
+  var ficha=(c&&c.nome)||"";
+  if(!cvNormNomeCli(nomeArq))return {ok:false,semNome:true,nomeArquivo:"",nomeFicha:ficha,motivo:"O arquivo não traz o nome do cliente."};
+  if(cvArquivoBateComFicha(nomeArq,c))return {ok:true,semNome:false,nomeArquivo:nomeArq,nomeFicha:ficha};
+  return {ok:false,semNome:false,nomeArquivo:nomeArq,nomeFicha:ficha,motivo:"O arquivo é de «"+nomeArq+"», mas a ficha é de «"+ficha+"»."};
+};
+const cvTextoOverrideNome=function(conf,c){
+  var dest=(c&&c.nome)||(conf&&conf.nomeFicha)||"este cliente";
+  if(conf&&conf.semNome)return "Este arquivo não traz o nome do cliente. Importar mesmo assim para «"+dest+"»?";
+  return "O arquivo é de «"+(conf&&conf.nomeArquivo||"")+"», mas a ficha é de «"+dest+"». Importar mesmo assim para «"+dest+"»?";
+};
+/* EFG: só entra no total a soma das posições com origem EFG que estão AGORA na carteira. */
+const cvPosicoesEFG=function(c){return ((c&&c._ativosImport)||[]).filter(function(a){return a&&a._fonteImportacao==="efg"})};
+const cvPatrimonioEFGAtual=function(c){return cvPosicoesEFG(c).reduce(function(s,a){return s+(+a.posR||((+a.qtd||0)*(+a.pa||0))||0)},0)};
+const cvPatComEFG=function(c,patBase){
+  var p=+(patBase!=null?patBase:((c&&(c.patGorila||c.pat))||0))||0;
+  if(!c)return p;
+  var marcado=+(c._patrimonioEFG||0);
+  var atual=cvPatrimonioEFGAtual(c);
+  var somaTodos=((c._ativosImport)||[]).reduce(function(s,a){return s+(+a.posR||((+a.qtd||0)*(+a.pa||0))||0)},0);
+  var somaSem=Math.max(0,somaTodos-atual);
+  var perto=function(x,y){return Math.abs((+x||0)-(+y||0))<=Math.max(5,0.002*Math.max(Math.abs(x),Math.abs(y),1))};
+  if(marcado>0&&perto(p,somaSem+marcado)&&!perto(marcado,atual))return Math.max(0,p-marcado)+atual;
+  return p;
+};
+/* Sugestão de cliente no extrato EFG: só pela carteira já memorizada. Nunca pelo CRO/gestor (não é o cliente). */
+const cvSugerirClienteEFG=function(lista,carteiraId){
+  var id=String(carteiraId||"").trim();
+  if(!id)return {id:"",motivo:"",colisao:[]};
+  var hits=(lista||[]).filter(function(c){return c&&String(c._efgCarteiraId||"")===id});
+  if(hits.length===1)return {id:hits[0].id,motivo:"carteira",colisao:[],nome:hits[0].nome};
+  if(hits.length>1)return {id:"",motivo:"colisao",colisao:hits};
+  return {id:"",motivo:"",colisao:[]};
+};
+/* ===== v578 IMPORT NOME E EFG END ===== */
+
 /* Patrimônio exibido (mesma prioridade do card antigo da lista: patGorila > pat > soma dos ativos importados) */
-const cvPatCli=function(c){var p=(c&&(c.patGorila||c.pat))||0;if(!p&&c&&c._ativosImport&&c._ativosImport.length>0)p=c._ativosImport.reduce(function(s,at){return s+(at.posR||at.qtd*at.pa||0)},0);return p;};
+const cvPatCli=function(c){var p=(c&&(c.patGorila||c.pat))||0;if(!p&&c&&c._ativosImport&&c._ativosImport.length>0)p=c._ativosImport.reduce(function(s,at){return s+(at.posR||at.qtd*at.pa||0)},0);return cvPatComEFG(c,p);};
 /* Rentabilidade do mês exibida (mesma regra do card antigo: período "mês" do Gorila; senão estimativa pelo menor período; senão c.rend) */
 const cvRendMesCli=function(c){
   var rend=null,est=false,temGorila=false;
@@ -4177,10 +4281,18 @@ function gcAcharClienteExistente(lista,nome){
   var alvo=gcNormNome(nome);if(!alvo)return undefined;
   var ex=(lista||[]).find(function(c){return gcNormNome(c.nome)===alvo;});
   if(ex)return ex;
-  var tk=alvo.split(" ");if(tk.length<2)return undefined;
-  var pri=tk[0],ult=tk[tk.length-1];
-  var cands=(lista||[]).filter(function(c){var t=gcNormNome(c.nome).split(" ");return t.length>=2&&t[0]===pri&&t[t.length-1]===ult;});
-  return cands.length===1?cands[0]:undefined;
+  var tk=alvo.split(" ");
+  if(tk.length>=2){
+    var pri=tk[0],ult=tk[tk.length-1];
+    var cands=(lista||[]).filter(function(c){var t=gcNormNome(c.nome).split(" ");return t.length>=2&&t[0]===pri&&t[t.length-1]===ult;});
+    if(cands.length===1)return cands[0];
+  }
+  /* v578: nome parcial ou de família, só se houver um único candidato */
+  if(typeof cvArquivoBateComFicha==="function"){
+    var fam=(lista||[]).filter(function(c){return cvArquivoBateComFicha(nome,c)});
+    if(fam.length===1)return fam[0];
+  }
+  return undefined;
 }
 
 function rd(st,ac){
@@ -9579,12 +9691,17 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
               var cleanCopy=Object.assign({},existing);delete cleanCopy._backupAntesImport;
               backup={timestamp:Date.now(),data:cleanCopy,stats:{proventos:(existing.proventos||[]).length,notasFiscais:(existing.notasFiscais||[]).length,interacoes:(existing.interacoes||[]).length,objetivos:(existing.objetivos||[]).length,ativos:(existing._ativosImport||[]).length}};
             }
+            var _efgPdf=(existing&&existing._ativosImport||[]).filter(function(a){return a&&a._fonteImportacao==="efg"});
+            var _ativosPdf=existing&&existing._ativosImport&&existing._ativosImport.length>ativos.length?existing._ativosImport:ativos.concat(_efgPdf);
+            var _patEfgPdf=cvPatrimonioEFGAtual({_ativosImport:_ativosPdf});
             var newC=Object.assign({},(existing||{}),{
               id:newId,nome:(existing?existing.nome:nomeCliente),email:existing?existing.email:"",tel:existing?existing.tel:"",risco:existing?existing.risco:"Moderado",pais:existing?(existing.pais||"BR"):"BR",investExterior:existing?!!existing.investExterior:false,
-              sv:existing?existing.sv:["patrimonio"],pat:patReal,patGorila:patReal,
+              sv:existing?existing.sv:["patrimonio"],pat:patReal+_patEfgPdf,patGorila:patReal+_patEfgPdf,
               rend:existing&&existing.rend?existing.rend:0,notas:existing?existing.notas:("Importado em massa em "+new Date().toLocaleDateString("pt-BR")),
-              txGestao:txGestaoImport(existing,patReal,null),feeFixo:existing?existing.feeFixo:0,feeBase:existing?existing.feeBase:"",
-              _ativosImport:existing&&existing._ativosImport&&existing._ativosImport.length>ativos.length?existing._ativosImport:ativos,
+              txGestao:txGestaoImport(existing,patReal+_patEfgPdf,null),feeFixo:existing?existing.feeFixo:0,feeBase:existing?existing.feeBase:"",
+              _ativosImport:_ativosPdf,
+              _patrimonioEFG:_patEfgPdf,
+              _efgCarteiraId:_patEfgPdf>0?((existing&&existing._efgCarteiraId)||null):null,
               _ativosTs:Date.now(),
               _backupAntesImport:backup,
               /* v550: mesma regra do import individual de PDF — benchmarks do período deste PDF; se a tabela
@@ -9789,12 +9906,18 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
             });
           }
         }
+        /* v578: a importação em massa também preserva as posições EFG (outro extrato) e só soma o que ainda está na carteira */
+        var _efgBulk=(existing&&existing._ativosImport||[]).filter(function(a){return a&&a._fonteImportacao==="efg"});
+        var _ativosBulk=ativos.concat(_efgBulk);
+        var _patEfgBulk=cvPatrimonioEFGAtual({_ativosImport:_ativosBulk});
         var newC=Object.assign({},(existing||{}),{
           id:newId,nome:(existing?existing.nome:nomeCliente),email:existing?existing.email:"",tel:existing?existing.tel:"",risco:existing?existing.risco:"Moderado",pais:existing?(existing.pais||"BR"):"BR",investExterior:existing?!!existing.investExterior:false,
-          sv:existing?existing.sv:["patrimonio"],pat:patReal,patGorila:patReal,
+          sv:existing?existing.sv:["patrimonio"],pat:patReal+_patEfgBulk,patGorila:patReal+_patEfgBulk,
           rend:existing&&existing.rend?existing.rend:0,notas:existing?existing.notas:("Importado em massa em "+new Date().toLocaleDateString("pt-BR")),
-          txGestao:txGestaoImport(existing,patReal,null),feeFixo:existing?existing.feeFixo:0,feeBase:existing?existing.feeBase:"",
-          _ativosImport:ativos,
+          txGestao:txGestaoImport(existing,patReal+_patEfgBulk,null),feeFixo:existing?existing.feeFixo:0,feeBase:existing?existing.feeBase:"",
+          _ativosImport:_ativosBulk,
+          _patrimonioEFG:_patEfgBulk,
+          _efgCarteiraId:_patEfgBulk>0?((existing&&existing._efgCarteiraId)||null):null,
           _ativosTs:Date.now(),
           /* v550: recalcula o _gorilaRent consolidado deste arquivo (igual ao import individual) — não
              mantém a rentabilidade antiga ao lado das posições novas. null se o arquivo não trouxer. */
@@ -10068,20 +10191,9 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
           sGMsg("⚠ Não encontrei posições no extrato EFG. O formato pode ter mudado — me avise pra eu ajustar o parser.");
           return;
         }
-        var sugeridoId="";
-        var porCarteira=(d.cl||[]).find(function(c){return c._efgCarteiraId&&c._efgCarteiraId===parsed.carteiraId});
-        if(porCarteira)sugeridoId=porCarteira.id;
-        else if(parsed.croNome){
-          var croNorm=parsed.croNome.toLowerCase().replace(/\s+/g," ").trim();
-          var croWords=croNorm.split(/\s+/).filter(function(w){return w.length>2});
-          var porNome=(d.cl||[]).find(function(c){
-            var cn=(c.nome||"").toLowerCase().replace(/\s+/g," ").trim();
-            var hits=croWords.filter(function(w){return cn.indexOf(w)>=0}).length;
-            return hits>=2;
-          });
-          if(porNome)sugeridoId=porNome.id;
-        }
-        sExtPreview({parsed:parsed,clienteId:sugeridoId,fileName:file.name});
+        /* v578: não usa o CRO/gestor pra adivinhar o cliente (o extrato não traz o nome). Só pré-seleciona se esta carteira já estiver memorizada em um único cliente. */
+        var _sug=cvSugerirClienteEFG(d.cl,parsed.carteiraId);
+        sExtPreview({parsed:parsed,clienteId:_sug.id,fileName:file.name,sugestao:_sug});
       }).catch(function(err){sGMsg("⚠ Erro ao ler PDF do extrato: "+err.message);console.error(err)});
     };
     reader.readAsArrayBuffer(file);
@@ -10108,6 +10220,16 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
     if(!extPreview||!extPreview.clienteId){sGMsg("⚠ Selecione o cliente antes de confirmar");return}
     var cliente=(d.cl||[]).find(function(c){return c.id===extPreview.clienteId});
     if(!cliente){sGMsg("⚠ Cliente não encontrado");return}
+    /* v578: o extrato EFG não traz o nome do cliente — só segue com confirmação explícita. Se a carteira já estiver em outro, avisa. */
+    var _cidEFG=(extPreview.parsed&&extPreview.parsed.carteiraId)||"";
+    var _confEFG=cvConferirNomeImport(cvNomeClienteDoImport({nome:"",arquivo:extPreview.fileName}),cliente);
+    if(!_confEFG.ok){
+      if(!confirm(cvTextoOverrideNome({semNome:true,nomeFicha:cliente.nome},cliente)+"\n\nO extrato traz só o nº da carteira"+(_cidEFG?(" "+_cidEFG):"")+" e o CRO/gestor, não o nome do titular.")){sGMsg("⚠ Importação EFG cancelada");return}
+    }
+    var _donos=(d.cl||[]).filter(function(x){return x&&x.id!==cliente.id&&String(x._efgCarteiraId||"")===String(_cidEFG)&&_cidEFG});
+    if(_donos.length){
+      if(!confirm("A carteira "+_cidEFG+" já está em "+_donos.map(function(x){return x.nome}).join(", ")+". Aplicar mesmo assim em «"+cliente.nome+"»?")){sGMsg("⚠ Importação EFG cancelada");return}
+    }
     var moedaCliente=moedaCli(cliente).code;
     var parsed=extPreview.parsed;
     var novasPosicoes=parsed.posicoes.map(function(p,i){
@@ -10185,6 +10307,12 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
     var parsed=rcvPreview.parsed,modo=rcvPreview.modo;
     var novo=rcvPreview.clienteId==="__novo__";
     var existing=novo?null:(d.cl||[]).find(function(c){return c.id===rcvPreview.clienteId});
+    var _nomeCons=(rcvPreview.parsed&&rcvPreview.parsed.cliente)||cvNomeClienteDoImport({arquivo:rcvPreview.fileName});
+    var _alvoCons=existing||(novo?{nome:_nomeCons}:null);
+    var _confCons=cvConferirNomeImport(_nomeCons,_alvoCons);
+    if(existing&&!_confCons.ok){
+      if(!confirm(cvTextoOverrideNome(_confCons,existing))){sGMsg("⚠ Importação cancelada: "+_confCons.motivo);return}
+    }
     if(!novo&&!existing){sGMsg("⚠ Selecione o cliente antes de confirmar");return}
     var novos=rcvMontarAtivos(parsed);
     var antigos=(existing&&existing._ativosImport)||[];
@@ -11453,7 +11581,9 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
                   <option value="">— Selecione o cliente —</option>
                   {(d.cl||[]).map(function(c){return <option key={c.id} value={c.id}>{c.nome}</option>})}
                 </select>
-                {!extPreview.clienteId && <div style={{fontSize:10,color:T.orange,marginTop:6}}>⚠ O extrato EFG não traz o nome do cliente — escolha manualmente. Da próxima vez a carteira {parsed.carteiraId||"—"} já vem pré-selecionada automaticamente.</div>}
+                {!extPreview.clienteId && <div style={{fontSize:10,color:T.orange,marginTop:6}}>⚠ Este extrato não traz o nome do cliente (só o nº da carteira e o CRO/gestor). Escolha o titular certo — a carteira {parsed.carteiraId||"—"} só fica memorizada nesse cliente depois de confirmar.</div>}
+                {extPreview.sugestao&&extPreview.sugestao.motivo==="carteira"&&extPreview.clienteId && <div style={{fontSize:10,color:T.t3,marginTop:6}}>Carteira {parsed.carteiraId} já memorizada em {extPreview.sugestao.nome||"este cliente"}.</div>}
+                {extPreview.sugestao&&extPreview.sugestao.motivo==="colisao" && <div style={{fontSize:10,color:T.orange,marginTop:6}}>⚠ A carteira {parsed.carteiraId} está em mais de um cliente ({(extPreview.sugestao.colisao||[]).map(function(x){return x.nome}).join(", ")}). Escolha manualmente.</div>}
               </div>
               <div style={{maxHeight:340,overflow:"auto",border:"1px solid "+T.bdrL,borderRadius:10}}>
                 <table style={{width:"100%",fontSize:11,borderCollapse:"collapse"}}>
@@ -11482,7 +11612,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
               </div>
               <div style={{display:"flex",gap:8,marginTop:14,paddingTop:14,borderTop:"1px solid "+T.bdrL}}>
                 <Bt v="secondary" onClick={function(){sExtPreview(null)}} style={{flex:1}}>Cancelar</Bt>
-                <Bt onClick={confirmarImportExtratoExterior} style={{flex:1}}>✅ Confirmar Importação ({parsed.posicoes.length} posições)</Bt>
+                <Bt onClick={confirmarImportExtratoExterior} style={{flex:1}}>✅ Confirmar para {(d.cl||[]).filter(function(x){return x.id===extPreview.clienteId}).map(function(x){return x.nome})[0]||"o cliente selecionado"} ({parsed.posicoes.length} posições)</Bt>
               </div>
             </div>
           );
@@ -13806,6 +13936,11 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         var pv=function(v){if(typeof v==="number")return v;var s=String(v||"0").trim().replace(/R\$\s*/g,"").replace(/%/g,"").replace(/\s/g,"");if(s.match(/,\d{3}\./)){s=s.replace(/,/g,"")}else if(s.match(/\.\d{3},/)){s=s.replace(/\./g,"").replace(",",".")}else if(s.match(/,\d{1,2}$/)){s=s.replace(",",".")}return parseFloat(s)||0};
         var toISO=function(v){if(v instanceof Date)return v.toISOString().split("T")[0];if(typeof v==="number"&&v>40000&&v<60000)return new Date(Math.round((v-25569)*86400000)).toISOString().split("T")[0];return String(v||"").substring(0,10);};
 
+        var _nomeRel=cvNomeClienteDoImport({rows:jsonRows,arquivo:file&&file.name});
+        var _confRel=cvConferirNomeImport(_nomeRel,c);
+        if(!_confRel.ok){
+          if(!confirm(cvTextoOverrideNome(_confRel,c))){sCorrMsg("⚠ Importação cancelada: "+_confRel.motivo);return}
+        }
         var patTit=0,resultadoTit=0,dI="",dF="",aportesTit=0,retiradasTit=0,captacaoTit=0;
         for(var li=0;li<Math.min(jsonRows.length,30);li++){
           var lbl=String((jsonRows[li]||[])[0]||"").toLowerCase().trim();
@@ -14191,6 +14326,13 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         }
 
         
+        /* v578: a planilha tem que ser deste cliente — senão bloqueia e só segue com confirmação explícita */
+        var _nomeArqImp=cvNomeClienteDoImport({rows:rows,arquivo:file&&file.name});
+        var _confNomeImp=cvConferirNomeImport(_nomeArqImp,c);
+        if(!_confNomeImp.ok){
+          if(!confirm(cvTextoOverrideNome(_confNomeImp,c))){sCorrMsg("⚠ Importação cancelada: "+_confNomeImp.motivo);return}
+        }
+
         /* v569: extrato COMPLETO do Gorila (planilha com Patrimônio Bruto) = a carteira inteira na data do extrato.
            Antes o "📥 Gorila" da ficha só juntava os ativos novos aos que já estavam (o que tinha saído da carteira
            ou mudado de nome ficava lá, com valor antigo) e NÃO atualizava a rentabilidade/resultado do mês — o
@@ -14212,14 +14354,14 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
             (c._ativosImport||[]).forEach(function(aOld){var nn=String(aOld.nm||"").trim().toLowerCase();if(!nn)return;var mt=_finais.find(function(aNew){return String(aNew.nm||"").trim().toLowerCase()===nn});if(mt&&mt.tk!==aOld.tk)_mapaTk[aOld.tk]=mt.tk;});
             if(Object.keys(_mapaTk).length)_objs=_objs.map(function(o){if(!o.ativosVinculados||!o.ativosVinculados.length)return o;return Object.assign({},o,{ativosVinculados:o.ativosVinculados.map(function(t){return _mapaTk[t]||t})})});
           }
-          var _patEfg=_efgMantidos.length?(+c._patrimonioEFG||0):0;
+          var _patEfg=cvPatrimonioEFGAtual({_ativosImport:_finais}); /* v578: soma das posições EFG atuais, não o campo velho; 0 se não houver */
           /* v570: o histórico fica no mês do EXTRATO (data final), não no dia em que foi importado */
           var _ymC=(_grNovo&&/^\d{4}-\d{2}/.test(String(_grNovo.dataFim||"")))?String(_grNovo.dataFim).slice(0,7):(new Date().getFullYear()+"-"+String(new Date().getMonth()+1).padStart(2,"0"));
           var _histC=(c.patHistorico||[]).filter(function(h){return h.ym!==_ymC});
           var _custoC=_finais.reduce(function(s,a){return s+((+a.qtd||0)*(+a.pm||0))},0);
           _histC=[{ym:_ymC,pat:patBruto+_patEfg,custo:_custoC,ts:Date.now()}].concat(_histC).sort(function(a,b){return a.ym.localeCompare(b.ym)}).slice(-36);
           sAtivos(_finais);
-          dp({t:"UC",p:{id:c.id,_ativosImport:_finais,_ativosTs:Date.now(),pat:patBruto+_patEfg,patGorila:patBruto+_patEfg,_gorilaRent:_grNovo||null,objetivos:_objs,patHistorico:_histC,_patrimonioEFG:_patEfg}});
+          dp({t:"UC",p:{id:c.id,_ativosImport:_finais,_ativosTs:Date.now(),pat:patBruto+_patEfg,patGorila:patBruto+_patEfg,_gorilaRent:_grNovo||null,objetivos:_objs,patHistorico:_histC,_patrimonioEFG:_patEfg,_efgCarteiraId:_patEfg>0?(c._efgCarteiraId||null):null}});
           sCorrMsg("✅ "+imported.length+" ativos importados de "+file.name+" (Pat: "+fmF(patBruto)+")"+(_grNovo?" • rentabilidade do mês atualizada":""));
           return;
         }
@@ -14266,7 +14408,12 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     Promise.all(files.map(function(f){return cvLerArquivoTexto(f).then(function(t){return cvProventosDoArquivoGorila(t,hoje)})})).then(function(rs){
       var erro=rs.filter(function(r){return r.erro})[0];
       if(erro&&rs.length===1){sCorrMsg("⚠ "+erro.erro);return}
-      var evs=[],ate="";rs.forEach(function(r){if(!r.erro){evs=evs.concat(r.eventos);ate=r.ate||ate}});
+      var evs=[],ate="",_nomeProv="";rs.forEach(function(r){if(!r.erro){evs=evs.concat(r.eventos);ate=r.ate||ate;if(!_nomeProv)_nomeProv=r.cliente||r.portfolio||""}});
+      if(!_nomeProv&&files[0])_nomeProv=cvNomeClienteDoImport({arquivo:files[0].name});
+      var _confProv=cvConferirNomeImport(_nomeProv,c);
+      if(!_confProv.ok){
+        if(!confirm(cvTextoOverrideNome(_confProv,c))){sCorrMsg("⚠ Proventos não importados: "+_confProv.motivo);return}
+      }
       setTimeout(function(){
         dp({t:"PROV_GORILA",p:{id:c.id,eventos:evs,ate:ate,arquivo:files.map(function(f){return f.name}).join(", "),onResult:function(r){
           if(!r)return;
@@ -14529,7 +14676,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
 
   
   const patDisplay=(function(){
-    var patTit=c.patGorila||c.pat||tCV||0;
+    var patTit=cvPatComEFG(c,c.patGorila||c.pat||tCV||0);
     if(!(c.tipoCli==="casal"||c.tipoCli==="familia"||!!c.conjuge))return patTit;
     var patConj=(c.conjuge&&(c.conjuge.patGorila||0))||0;
     if(patConj===0&&c.conjuge&&c.conjuge._ativosImport&&c.conjuge._ativosImport.length>0){
