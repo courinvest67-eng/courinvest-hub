@@ -15,7 +15,7 @@ var auto = trecho("/* ===== v572 PROVENTOS GORILA AUTO START", "/* ===== v573 YI
 var yieldH = trecho("/* ===== v573 YIELD RENDA PASSIVA START", "/* === FEE BASE");
 var ctx = { console: console };
 vm.createContext(ctx);
-vm.runInContext(parser + "\n" + helpers + "\n" + auto + "\n" + yieldH + "\nthis.R={parse:cvParseProventosGorila,ext:proventoEhExterior,kpis:kpisProventos,porMes:proventosPorMes,arq:cvProventosDoArquivoGorila,mesclar:cvMesclarProventosGorila,idg:cvIdProventoGorila,nomeArq:cvNomeDoArquivoProventos,ehArq:cvEhArquivoProventos,base:cvEhAtivoBaseRendaPassiva,rf:cvEhRendaFixaOuCaixa,custo:cvCustoAquisicaoBRL,yld:cvKpisRendaPassiva,fmt:cvFmtPct,rfProv:cvProventoDeRendaFixa,idxMes:cvIdxMesProvento};", ctx);
+vm.runInContext(parser + "\n" + helpers + "\n" + auto + "\n" + yieldH + "\nthis.R={parse:cvParseProventosGorila,ext:proventoEhExterior,kpis:kpisProventos,porMes:proventosPorMes,arq:cvProventosDoArquivoGorila,mesclar:cvMesclarProventosGorila,idg:cvIdProventoGorila,nomeArq:cvNomeDoArquivoProventos,ehArq:cvEhArquivoProventos,base:cvEhAtivoBaseRendaPassiva,rf:cvEhRendaFixaOuCaixa,custo:cvCustoAquisicaoBRL,yld:cvKpisRendaPassiva,fmt:cvFmtPct,rfProv:cvProventoDeRendaFixa,idxMes:cvIdxMesProvento,foraRP:cvProventoForaDaRendaPassiva,extTotal:cvEhAtivoExteriorTotal,vest:cvVestDoMes,nuvPlano:cvProvNuvPlano,nuvRestaurar:cvProvNuvRestaurar,nuvId:cvProvNuvId,nuvSig:cvProvNuvSig};", ctx);
 var R = ctx.R, falhas = 0;
 function truth(nome, c) { if (!c) { falhas++; console.error("FALHOU " + nome); } else console.log("ok " + nome); }
 function eq(nome, a, b) { var ok = JSON.stringify(a) === JSON.stringify(b); truth(nome + (ok ? "" : " (" + JSON.stringify(a) + " != " + JSON.stringify(b) + ")"), ok); }
@@ -151,16 +151,27 @@ var cli = { proventos: [
   { ativo: "ABCD11", tipo: "rendimento", dataPagamento: "2024-06-10", valor: 999, moeda: "BRL" }
 ] };
 var y = R.yld(cli, at, { hoje: hoje, cambio: 5.5 });
-eq("numerador: só RV (120+80+50), SHY e Tesouro fora, velho fora", [Math.round(y.recebido), y.nProv, y.nProvRF], [250, 3, 2]);
+eq("numerador consolidado: só RV (120+80+50), SHY e Tesouro fora, velho fora (SHY segue só no yield do exterior)", [Math.round(y.recebido), y.nProv, y.nProvRF, y.nProvEXTRF], [250, 3, 1, 1]);
 eq("patrimônio da base: FII+FI-Infra+AAPL, sem SHY/BOXX/LFT/caixa", [y.pat, y.patBR, y.patEXT, y.nAtivos], [20000, 12000, 8000, 3]);
 eq("custo da base (8000+1800+5500: PM do exterior em dólar × 5,5)", [y.custo, y.custoBR, y.custoEXT], [15300, 9800, 5500]);
-eq("DY geral / BR / EXT", [+y.dy.toFixed(4), +y.dyBR.toFixed(4), +y.dyEXT.toFixed(4)], [1.25, 1.6667, 0.625]);
-eq("DoC geral / BR / EXT", [+y.doc.toFixed(4), +y.docBR.toFixed(2), +y.docEXT.toFixed(2)], [+(250/15300*100).toFixed(4), +((200/9800)*100).toFixed(2), +((50/5500)*100).toFixed(2)]);
+/* v578 (regra do Igor): Brasil = proventos do Brasil ÷ patrimônio em renda variável no Brasil (sem renda fixa);
+   Exterior = proventos do exterior ÷ patrimônio em dólar investido no exterior (tudo o que está lá: AAPL + SHY + BOXX = 16000);
+   consolidado = renda variável (Brasil + exterior). */
+eq("v578: base do exterior = todo o patrimônio em dólar (AAPL 8000 + SHY 5000 + BOXX 3000), sem Tesouro nem caixa", [y.patEXTTotal, y.nAtivosEXTTotal], [16000, 3]);
+eq("v578: base do Brasil = só renda variável do Brasil (FII 10000 + FI-Infra 2000), sem o Tesouro de 20000", [y.patBR, y.nAtivosBR], [12000, 2]);
+eq("v578: base do consolidado segue só renda variável (20000)", y.pat, 20000);
+eq("v578: custo do exterior = tudo em dólar (5500 + 5500 + 3300)", y.custoEXTTotal, 14300);
+eq("v578: recebido do exterior inclui o ETF de renda fixa em dólar (50 + 40)", [Math.round(y.recebidoEXTTotal), Math.round(y.recebidoEXT)], [90, 50]);
+eq("DY geral / BR / EXT (EXT = 90 ÷ 16000)", [+y.dy.toFixed(4), +y.dyBR.toFixed(4), +y.dyEXT.toFixed(4)], [1.25, 1.6667, 0.5625]);
+eq("DoC geral / BR / EXT (EXT = 90 ÷ 14300)", [+y.doc.toFixed(4), +y.docBR.toFixed(2), +y.docEXT.toFixed(2)], [+(250/15300*100).toFixed(4), +((200/9800)*100).toFixed(2), +((90/14300)*100).toFixed(2)]);
+eq("v578: o yield do exterior só de renda variável continua disponível (50 ÷ 8000)", +y.dyEXTRV.toFixed(4), 0.625);
+truth("v578: Tesouro e caixa não entram na base do exterior; bond e money market em dólar entram", !R.extTotal(at[5]) && !R.extTotal(at[6]) && R.extTotal({ tk: "BNDX", tp: "bond_intl", posR: 100 }) && R.extTotal({ tk: "SGOV", tp: "fundo_mm_intl", posR: 100 }));
+truth("v578: renda fixa do Brasil sai da renda passiva; ETF de renda fixa em dólar fica", R.foraRP({ ativo: "CDB_PRE_17.5_1_2024_12_18_2026_05_25", moeda: "BRL" }, {}) === true && R.foraRP({ ativo: "TIP", moeda: "BRL", valorOriginal: 0.3, quantidade: 10 }, {}) === false);
 var soRF = R.yld({ proventos: [{ ativo: "LFT 2027", tipo: "rendimento", dataPagamento: "2026-06-15", valor: 200, moeda: "BRL" }] }, [at[5]], { hoje: hoje });
 eq("carteira só de renda fixa: DY e DoC zerados (não usa patrimônio total)", [soRF.dy, soRF.doc, soRF.pat, soRF.recebido], [0, 0, 0, 0]);
 eq("formato pt-BR do percentual", R.fmt(12.641), "12,64%");
 truth("ficha e relatório usam cvKpisRendaPassiva", html.indexOf("var yld=cvKpisRendaPassiva(c,enr") >= 0 && html.indexOf("var yldRel=cvKpisRendaPassiva(c,enr") >= 0);
-truth("rótulos: patrimônio em renda variável", html.indexOf("recebido / patrimônio em renda variável") >= 0 && html.indexOf("custo de aquisição em renda variável") >= 0);
+truth("v578: relatório mostra a base usada em cada cartão de yield (Brasil, Exterior, consolidado)", /Base do DY:/.test(html) && /Base do DoC:/.test(html) && /patrimônio em renda variável no Brasil/.test(html) && /patrimônio investido no exterior/.test(html) && /renda variável \(Brasil \+ exterior\)/.test(html));
 truth("barra lateral deriva a versão de CV_VERSAO, não fica em v571", /\{"v"\+\(typeof CV_VERSAO==="string"&&CV_VERSAO\?CV_VERSAO:"\d{3}"\)\}/.test(html) && /var CV_VERSAO="\d{3}"/.test(html));
 var relY = trecho("v573: DY/DoC só sobre renda variável", "MOVIMENTAÇÕES DO PERÍODO");
 truth("relatório: sem termos internos na seção de yield", !/Gorila|importad|extrato/i.test(relY.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")));
@@ -177,9 +188,59 @@ var rfImp = R.arq(arqRF, "2026-12-01");
 eq("v577: importador não traz o juro do CDB como provento", [rfImp.eventos.length, rfImp.eventos[0].ticker, rfImp.ignorados.length, /renda fixa/.test(rfImp.ignorados[0].motivo)], [1, "ABCD11", 1, true]);
 eq("v577: pagamento no dia 1º fica no mês certo (dez/2026 = índice 12 de uma janela que começa em dez/2025)", [R.idxMes("2026-12-01", 2025, 11), R.idxMes("2026-04-01", 2025, 11), R.idxMes("2026-11-30", 2025, 11), R.idxMes("2025-12-01", 2025, 11), R.idxMes("lixo", 2025, 11)], [12, 4, 11, 0, null]);
 truth("v577: o bug existia — new Date('2026-04-01') cai em março no horário de Brasília", new Date("2026-04-01").getMonth() === 2);
-truth("v577: relatório filtra renda fixa nos cartões, no gráfico e no Ganho Líquido", /_porTkProvRel/.test(html) && /!cvProventoDeRendaFixa\(p,_porTkProvRel\)/.test(html) && /cvProventoDeRendaFixa\(p,_porTkGraf\)/.test(html) && /cvProventoDeRendaFixa\(p,_porTkGanho\)/.test(html));
+truth("v577: relatório filtra renda fixa nos cartões, no gráfico e no Ganho Líquido", /_porTkProvRel/.test(html) && /!cvProventoForaDaRendaPassiva\(p,_porTkProvRel\)/.test(html) && /cvProventoForaDaRendaPassiva\(p,_porTkGraf\)/.test(html) && /cvProventoForaDaRendaPassiva\(p,_porTkGanho\)/.test(html));
 truth("v577: gráfico mensal usa o helper do mês (sem new Date na data de pagamento)", /cvIdxMesProvento\(p\.dataPagamento,dtGraphIni\.getFullYear\(\),dtGraphIni\.getMonth\(\)\)/.test(html) && !/var pData=new Date\(p\.dataPagamento\)/.test(html));
 truth("v577: Ganho Líquido só soma proventos até o mês do relatório", /_limGanho/.test(html));
 truth("v577: DoC do relatório usa o câmbio do mês e respeita cliente do exterior", /semConversaoCambial:/.test(html));
-console.log(falhas ? falhas + " falha(s)" : "tudo ok");
-process.exit(falhas ? 1 : 0);
+
+/* ===== v578: extrato antigo da Vest não vale em outro mês ===== */
+var vestAntigo = { dataIni: "2026-09-01", dataFim: "2026-09-30", beginning: 1000, ending: 1100, rentPct: 0.0085, rentUSD: 9.5 };
+truth("v578: extrato de outro mês não vale (rentabilidade em dólar de setembro não vai para o relatório de novembro)", R.vest({ _vestRent: vestAntigo, _gorilaRent: { dataFim: "2026-11-30" } }) === null);
+truth("v578: extrato do mesmo mês vale", R.vest({ _vestRent: Object.assign({}, vestAntigo, { dataFim: "2026-11-28" }), _gorilaRent: { dataFim: "2026-11-30" } }) !== null);
+truth("v578: sem posições importadas, o extrato continua valendo", R.vest({ _vestRent: vestAntigo }) !== null && R.vest({}) === null);
+truth("v578: data do câmbio vem do mês do relatório, não do extrato antigo", /if\(c\._gorilaRent && c\._gorilaRent\.dataFim\) dataRefStr=c\._gorilaRent\.dataFim;\s*else if\(c\._vestRent/.test(html));
+truth("v578: rentabilidade em dólar e câmbio derivado só usam o extrato do mês", /cvVestDoMes\(c\) && typeof c\._vestRent\.rentPct==="number"/.test(html) && /cvVestDoMes\(c\) && c\._vestRent\.ending/.test(html));
+truth("v578: rentabilidade negativa em dólar mostra o sinal de menos no valor", /\(rentUSDvalor>=0\?'\+':'-'\)\+'US\$ '/.test(html));
+
+/* ===== v578: proventos grandes vão para documentos próprios (teto de 1 MiB do documento principal) ===== */
+function fakeProv(n, pref) { var l = []; for (var i = 0; i < n; i++) l.push({ id: pref + "_" + i, ativo: "ABCD11", tipo: "rendimento", dataPagamento: "2026-" + String(1 + (i % 12)).padStart(2, "0") + "-10", valor: 10 + i, moeda: "BRL", observacao: "", origem: "gorila", dataEvento: "2026-01-05", custodiante: "CORRETORA X" }); return l; }
+var tam = function (o) { return JSON.stringify(o).length; };
+var grande = { id: "c_big", nome: "Cliente Grande", proventos: fakeProv(3000, "g"), _updatedAt: 5 };
+var pequeno = { id: "c_peq", nome: "Cliente Pequeno", proventos: fakeProv(40, "p"), _updatedAt: 6 };
+var outros = []; for (var oi = 0; oi < 10; oi++) outros.push({ id: "c_o" + oi, nome: "Outro " + oi, proventos: fakeProv(120, "o" + oi), obs: "x".repeat(40000) });
+var todos = [grande, pequeno].concat(outros);
+var pl = R.nuvPlano(todos);
+var docsIds = Object.keys(pl.docs);
+eq("v578: 3000 proventos viram 3 documentos de 1000", [docsIds.length, docsIds.map(function (k) { return pl.docs[k].proventos.length; })], [3, [1000, 1000, 1000]]);
+eq("v578: o documento principal fica só com a marca do cliente grande", [pl.cl[0].proventos.length, pl.cl[0]._provNuv], [0, { n: 3000, k: 3 }]);
+truth("v578: cliente pequeno segue inline, sem marca", pl.cl[1].proventos.length === 40 && !pl.cl[1]._provNuv);
+var LIMITE = 1048576;
+truth("v578: sem a separação o documento principal passaria de 1 MiB; com ela cabe", tam({ cl: todos }) > LIMITE && tam({ cl: pl.cl }) < LIMITE);
+truth("v578: cada documento de proventos cabe com folga no teto", docsIds.every(function (k) { return tam(pl.docs[k]) < LIMITE / 2; }));
+/* nuvem de mentira com o mesmo teto do Firestore: set recusa documento maior que 1 MiB */
+function nuvemFalsa() { var docs = {}; return { docs: docs, set: function (id, o) { if (tam(o) > LIMITE) return Promise.reject(new Error("exceeds the maximum size")); docs[id] = JSON.parse(JSON.stringify(o)); return Promise.resolve(); }, get: function (id) { return Promise.resolve(docs[id] ? JSON.parse(JSON.stringify(docs[id])) : null); } }; }
+var nv = nuvemFalsa();
+var antes = nv.set("main", { cl: todos });
+var depois = Promise.all(docsIds.map(function (k) { return nv.set(k, pl.docs[k]); })).then(function () { return nv.set("main", { cl: pl.cl }); });
+Promise.all([antes.then(function () { return "gravou"; }, function (e) { return e.message; }), depois.then(function () { return "gravou"; }, function (e) { return e.message; })]).then(function (r) {
+  eq("v578: o salvamento antigo era recusado pela nuvem; o novo grava", r, ["exceeds the maximum size", "gravou"]);
+  return R.nuvRestaurar(nv.docs.main.cl, function (id) { return nv.get(id); }, []);
+}).then(function (cl) {
+  eq("v578: ao reabrir, os 3000 proventos voltam inteiros e na mesma ordem", [cl[0].proventos.length, JSON.stringify(cl[0].proventos) === JSON.stringify(grande.proventos), cl[1].proventos.length], [3000, true, 40]);
+  var lidos = 0;
+  return R.nuvRestaurar(nv.docs.main.cl, function (id) { lidos++; return nv.get(id); }, [grande]).then(function (c2) { eq("v578: com a lista já na memória e a mesma quantidade, não lê a nuvem de novo", [lidos, c2[0].proventos.length], [0, 3000]); });
+}).then(function () {
+  return R.nuvRestaurar(nv.docs.main.cl, function () { return Promise.reject(new Error("offline")); }, []).then(function (cl) {
+    truth("v578: se a leitura falhar, o cliente fica pendente e não é gravado por cima", cl[0]._provNuvPendente === true && cl[0].proventos.length === 0);
+    var p2 = R.nuvPlano(cl);
+    eq("v578: pendente: não gera documento de proventos e mantém a marca da nuvem", [Object.keys(p2.docs).length, p2.cl[0].proventos.length, p2.cl[0]._provNuv, p2.cl[0]._provNuvPendente], [0, 0, { n: 3000, k: 3 }, undefined]);
+  });
+}).then(function () {
+  var cortado = Object.assign({}, grande, { proventos: fakeProv(30, "g") });
+  var p3 = R.nuvPlano([Object.assign({}, cortado, { _provNuv: { n: 3000, k: 3 } })]);
+  eq("v578: ao ficar pequeno de novo, volta inline e perde a marca", [p3.cl[0].proventos.length, p3.cl[0]._provNuv, Object.keys(p3.docs).length], [30, undefined, 0]);
+  eq("v578: assinatura muda quando o conteúdo muda e fica igual quando não muda", [R.nuvSig(pl.docs[docsIds[0]]) === R.nuvSig(JSON.parse(JSON.stringify(pl.docs[docsIds[0]]))), R.nuvSig(pl.docs[docsIds[0]]) === R.nuvSig(pl.docs[docsIds[1]])], [true, false]);
+  truth("v578: salvar grava primeiro os proventos e depois o principal; carregar e ouvir a nuvem restauram", /_gravaProv\.then\(function\(\)\{\s*var ops=\[mainRef\.set\(mainPayload\)\]/.test(html) && /_restaurarProventosNuvem\(_d0\.cl,d\.cl\)/.test(html) && /_restaurarProventosNuvem\(data\.cl,clRef\.current\)/.test(html));
+  console.log(falhas ? falhas + " falha(s)" : "tudo ok");
+  process.exit(falhas ? 1 : 0);
+});
