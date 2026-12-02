@@ -283,13 +283,14 @@ document.addEventListener("DOMContentLoaded", function() {
   }, 4000);
 });
 </script>
-<script>var CV_VERSAO="575";</script>
-<script src="couri-core.js?v=575"></script>
-<script src="portal-core.js?v=575"></script>
-<script src="cotacoes-core.js?v=575"></script>
-<script src="vencimentos-core.js?v=575"></script>
-<script src="familia-core.js?v=575"></script>
-<script src="envio-core.js?v=575"></script>
+<script>var CV_VERSAO="576";</script>
+<script src="couri-core.js?v=576"></script>
+<script src="portal-core.js?v=576"></script>
+<script src="cotacoes-core.js?v=576"></script>
+<script src="vencimentos-core.js?v=576"></script>
+<script src="familia-core.js?v=576"></script>
+<script src="envio-core.js?v=576"></script>
+<script src="relatorio-fontes-core.js?v=576"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -545,6 +546,30 @@ const _esperarQuadroPdf=function(){
     setTimeout(ok,200);
   });
 };
+
+/* v576: fontes do relatório embutidas (relatorio-fontes-core.js). Sem isso, o html2canvas
+   clona a página e começa a desenhar antes da fonte web (Cormorant Garamond itálico) terminar
+   de baixar — mede com uma fonte e desenha com outra, e o texto sai com palavras coladas. */
+const _cvCssFontesRelatorio=function(){
+  if(typeof CV_FONTES_RELATORIO==="string"&&CV_FONTES_RELATORIO)return CV_FONTES_RELATORIO;
+  return '@import url("https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=JetBrains+Mono:wght@500;700&display=swap");';
+};
+const _cvEsperarFontesRelatorio=function(doc){
+  if(!doc||!doc.fonts||typeof doc.fonts.load!=="function")return Promise.resolve();
+  var faces=[
+    'italic 500 17px "Cormorant Garamond"',
+    'italic 700 34px "Cormorant Garamond"',
+    '700 17px "Cormorant Garamond"',
+    '400 17px "Cormorant Garamond"',
+    '800 34px Outfit',
+    '900 64px Outfit',
+    '400 16px Outfit',
+    '700 12px "JetBrains Mono"'
+  ];
+  return Promise.all(faces.map(function(f){return doc.fonts.load(f).catch(function(){return null;});})).then(function(){
+    return doc.fonts.ready;
+  }).catch(function(){return null;});
+};
 /* v574: monta o relatório num iframe escondido, só com ele dentro (ver ctl.isolado no gerador). */
 const _montarIframePdf=function(html){
   return new Promise(function(resolve,reject){
@@ -565,13 +590,14 @@ const _montarIframePdf=function(html){
       raiz.innerHTML=html;
       void raiz.offsetHeight;
       ifr.style.height=Math.max(1200,Math.ceil(raiz.scrollHeight)+50)+"px";
-      /* fontes do relatório (@import do Google Fonts) e imagens: espera até 6s, depois segue */
+      /* v576: não confia só em fonts.ready (pode já ter resolvido antes do @font-face
+         entrar). Pede as faces usadas no relatório (Cormorant itálico incluso) e espera até 8s. */
       var esperas=[];
-      try{if(idoc.fonts&&idoc.fonts.ready)esperas.push(idoc.fonts.ready);}catch(_fErr){}
+      esperas.push(_cvEsperarFontesRelatorio(idoc));
       Array.prototype.forEach.call(raiz.querySelectorAll("img"),function(im){
         if(!im.complete)esperas.push(new Promise(function(ok){im.addEventListener("load",ok);im.addEventListener("error",ok);}));
       });
-      Promise.race([Promise.all(esperas),new Promise(function(ok){setTimeout(ok,6000);})]).then(function(){
+      Promise.race([Promise.all(esperas),new Promise(function(ok){setTimeout(ok,8000);})]).then(function(){
         return _esperarQuadroPdf();
       }).then(function(){
         if(feito)return;feito=true;clearTimeout(limite);
@@ -1268,7 +1294,7 @@ const baixarPdfCourinvest=function(htmlContent,nomeArquivo){
       console.warn("[PDF] Timeout de 130s atingido — download cancelado.");
       finish(false);
     },130000);
-    _gerarPdfLinkCourinvestInner(null,htmlContent,nomeArquivo||"relatorio.pdf").then(function(ok){
+    _gerarPdfLinkCourinvestInner(null,htmlContent,nomeArquivo||"relatorio.pdf",{ping:Date.now(),abort:false,motivo:"",isolado:true}).then(function(ok){
       clearTimeout(timeoutId);
       finish(!!ok);
     }).catch(function(e){
@@ -14475,7 +14501,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
 
     
     var css='<style>'
-      +'@import url("https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap");'
+      +_cvCssFontesRelatorio()
       +'*{margin:0;padding:0;box-sizing:border-box}'
       +'html,body{background:#050A14;color:#E8ECF4;font-family:"Outfit",sans-serif;-webkit-font-smoothing:antialiased;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
       +'body{padding:0;line-height:1.5;font-size:11px}'
@@ -14849,9 +14875,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var fv=cvClienteRelatorio(c);if(!fv)return false;
     /* v571: garante o familia-core.js desta versão antes de montar a família (um arquivo velho em
        cache do navegador junto com o index.html novo somava os ativos da família errado) */
-    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="575")&&!_recarregou&&typeof document!=="undefined"){
+    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="576")&&!_recarregou&&typeof document!=="undefined"){
       sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
-      var _sc=document.createElement("script");_sc.src="familia-core.js?v=575&t="+Date.now();
+      var _sc=document.createElement("script");_sc.src="familia-core.js?v=576&t="+Date.now();
       _sc.onload=_sc.onerror=function(){gerarRelFamilia(tipo,true);};
       document.head.appendChild(_sc);return true;
     }
@@ -14914,10 +14940,10 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
        Mantive "trimestral"/"completo" como dark por compatibilidade se chamados programaticamente */
     var isDarkReport=(tipo==="mensal"||tipo==="anual"||tipo==="trimestral"||tipo==="completo"||tipo==="irpf"||tipo==="aporte"||tipo==="planejamento");
 
-    var cssDark='<style>@import url("https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=JetBrains+Mono:wght@500;700&display=swap");'
+    var cssDark='<style>'+_cvCssFontesRelatorio()
       +'@page{size:A4;margin:0}'
       +'*{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
-      +'html,body{background:#0A1628;color:#1a1a2e;font-family:"Outfit",sans-serif;-webkit-font-smoothing:antialiased;font-size:12px;line-height:1.55}'
+      +'html,body{background:#0A1628;color:#1a1a2e;font-family:"Outfit",sans-serif;-webkit-font-smoothing:antialiased;font-size:12px;line-height:1.55;letter-spacing:normal}'
       
       +'.cv-page{position:relative;width:210mm;min-height:297mm;padding:18mm 18mm 14mm;overflow:hidden;page-break-after:always}'
       +'.cv-page:last-child{page-break-after:auto}'
@@ -15082,13 +15108,13 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       +'.cv-toc-page{font-family:"JetBrains Mono",monospace;font-size:13px;color:#D4A328;font-weight:700;flex-shrink:0}'
       +'.cv-toc-flag{position:absolute;bottom:0;left:0;right:0;padding:14px 22mm;text-align:center;font-size:10px;color:#4A5F82;letter-spacing:5px;font-weight:700;border-top:1px solid rgba(212,163,40,0.12);z-index:3}'
       /* === FASE 4: TIPOGRAFIA EDITORIAL === */
-      +'.cv-lead{font-family:"Cormorant Garamond",serif;font-size:17px;font-weight:500;line-height:1.55;color:#0A1628;margin-bottom:18px;font-style:italic}'
+      +'.cv-lead{font-family:"Cormorant Garamond",serif;font-size:17px;font-weight:500;line-height:1.55;color:#0A1628;margin-bottom:18px;font-style:italic;letter-spacing:normal;word-spacing:normal}'
       +'.cv-lead-strong{font-weight:700;font-style:normal;color:#D4A328}'
       +'.cv-prose{font-size:12.5px;color:#1a1a2e;line-height:1.75;text-align:justify;margin-bottom:14px}'
       +'.cv-prose-drop::first-letter{font-family:"Cormorant Garamond",serif;float:left;font-size:56px;font-weight:700;line-height:0.9;color:#D4A328;margin:4px 8px 0 0;font-style:italic}'
       +'.cv-pullquote{margin:28px 8mm;padding:28px 32px;border-left:3px solid #D4A328;background:linear-gradient(135deg,rgba(212,163,40,0.04),rgba(212,163,40,0));position:relative;page-break-inside:avoid}'
       +'.cv-pullquote-mark{position:absolute;top:8px;left:16px;font-family:"Cormorant Garamond",serif;font-size:56px;color:#D4A328;line-height:1;font-weight:700;opacity:0.4}'
-      +'.cv-pullquote-text{font-family:"Cormorant Garamond",serif;font-size:19px;font-style:italic;font-weight:500;color:#0A1628;line-height:1.45;padding-left:32px}'
+      +'.cv-pullquote-text{font-family:"Cormorant Garamond",serif;font-size:19px;font-style:italic;font-weight:500;color:#0A1628;line-height:1.45;padding-left:32px;letter-spacing:normal;word-spacing:normal}'
       +'.cv-pullquote-cite{font-family:"Outfit",sans-serif;font-size:10px;color:#6B7489;font-weight:600;letter-spacing:2px;text-transform:uppercase;padding-left:32px;margin-top:10px}'
       /* === FASE 5: HEADER + FOOTER + DIVISORES === */
       +'.cv-page-header-mini{display:flex;justify-content:space-between;align-items:center;padding-bottom:12px;border-bottom:1px solid rgba(212,163,40,0.18);margin-bottom:24px;font-family:"Outfit",sans-serif}'
@@ -15107,7 +15133,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       +'.cv-divider-mark{font-family:"Cormorant Garamond",serif;font-size:22px;font-weight:700;font-style:italic;color:#D4A328;opacity:0.7}'
       +'@media print{html,body{background:#fff !important}.kpi-grid{grid-template-columns:repeat(4,1fr)}.section-title{page-break-after:avoid}table{page-break-inside:auto;break-inside:auto}.rank-row,.event-item{page-break-inside:avoid}.cv-pullquote{page-break-inside:avoid}}<\/style>';
 
-    var cssLight='<style>@import url("https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&display=swap");*{margin:0;padding:0;box-sizing:border-box}body{font-family:"Outfit",sans-serif;color:#1A1A2E;background:#fff;padding:0}@media print{body{padding:0}}.page{max-width:800px;margin:0 auto;padding:40px}.header{display:flex;justify-content:space-between;align-items:center;padding-bottom:20px;border-bottom:3px solid #D4A328;margin-bottom:30px}.logo-area{}.logo-text{font-size:28px;font-weight:900;color:#D4A328;letter-spacing:2px}.logo-sub{font-size:10px;color:#888;letter-spacing:4px}.client-info{text-align:right;font-size:12px;color:#666}.client-name{font-size:18px;font-weight:700;color:#1A1A2E}h2{font-size:18px;color:#D4A328;margin:25px 0 12px;padding-bottom:6px;border-bottom:2px solid #F0D060}.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:15px 0}.kpi{background:#f8f6f0;padding:16px;border-radius:12px;text-align:center}.kpi-label{font-size:10px;color:#888;text-transform:uppercase;letter-spacing:1px}.kpi-value{font-size:24px;font-weight:800;color:#1A1A2E;margin-top:4px}.kpi-value.gold{color:#D4A328}.kpi-value.green{color:#2DD4A0}.kpi-value.red{color:#EF6461}table{width:100%;border-collapse:collapse;margin:12px 0}th{background:#1A1A2E;color:#D4A328;padding:10px 12px;text-align:left;font-size:11px;letter-spacing:.5px}td{padding:10px 12px;border-bottom:1px solid #eee;font-size:12px}.footer{margin-top:40px;padding-top:15px;border-top:2px solid #D4A328;font-size:10px;color:#999;text-align:center}.badge{display:inline-block;padding:3px 10px;border-radius:12px;font-size:10px;font-weight:600}.badge-green{background:#e6f9f0;color:#2DD4A0}.badge-gold{background:#fef9e7;color:#D4A328}.badge-red{background:#fde8e8;color:#EF6461}.nota{padding:12px;background:#fef9e7;border-radius:8px;border-left:4px solid #D4A328;font-size:11px;color:#666;margin:12px 0;line-height:1.6}<\/style>';
+    var cssLight='<style>'+_cvCssFontesRelatorio()+'*{margin:0;padding:0;box-sizing:border-box}body{font-family:"Outfit",sans-serif;color:#1A1A2E;background:#fff;padding:0}@media print{body{padding:0}}.page{max-width:800px;margin:0 auto;padding:40px}.header{display:flex;justify-content:space-between;align-items:center;padding-bottom:20px;border-bottom:3px solid #D4A328;margin-bottom:30px}.logo-area{}.logo-text{font-size:28px;font-weight:900;color:#D4A328;letter-spacing:2px}.logo-sub{font-size:10px;color:#888;letter-spacing:4px}.client-info{text-align:right;font-size:12px;color:#666}.client-name{font-size:18px;font-weight:700;color:#1A1A2E}h2{font-size:18px;color:#D4A328;margin:25px 0 12px;padding-bottom:6px;border-bottom:2px solid #F0D060}.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:15px 0}.kpi{background:#f8f6f0;padding:16px;border-radius:12px;text-align:center}.kpi-label{font-size:10px;color:#888;text-transform:uppercase;letter-spacing:1px}.kpi-value{font-size:24px;font-weight:800;color:#1A1A2E;margin-top:4px}.kpi-value.gold{color:#D4A328}.kpi-value.green{color:#2DD4A0}.kpi-value.red{color:#EF6461}table{width:100%;border-collapse:collapse;margin:12px 0}th{background:#1A1A2E;color:#D4A328;padding:10px 12px;text-align:left;font-size:11px;letter-spacing:.5px}td{padding:10px 12px;border-bottom:1px solid #eee;font-size:12px}.footer{margin-top:40px;padding-top:15px;border-top:2px solid #D4A328;font-size:10px;color:#999;text-align:center}.badge{display:inline-block;padding:3px 10px;border-radius:12px;font-size:10px;font-weight:600}.badge-green{background:#e6f9f0;color:#2DD4A0}.badge-gold{background:#fef9e7;color:#D4A328}.badge-red{background:#fde8e8;color:#EF6461}.nota{padding:12px;background:#fef9e7;border-radius:8px;border-left:4px solid #D4A328;font-size:11px;color:#666;margin:12px 0;line-height:1.6}<\/style>';
 
     var css=isDarkReport?cssDark:cssLight;
 
@@ -20315,7 +20341,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       +'.end-footer{margin-top:auto;padding-top:18px;border-top:1px solid rgba(212,163,40,0.18);font-size:9px;color:#4A5F82;letter-spacing:1.5px;text-align:center}'
       +'@media print{body{background:#fff}.page{margin:0;box-shadow:none}.cv-page-composicao{overflow:visible!important;min-height:unset!important;height:auto!important;page-break-inside:auto!important;break-inside:auto!important}.cv-page-composicao table{page-break-inside:auto!important;break-inside:auto!important}.cv-page-composicao tr{page-break-inside:avoid!important;break-inside:avoid!important}}';
 
-    var fontLink='<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">';
+    var fontLink='<style>'+_cvCssFontesRelatorio()+'</style>';
 
     var _htmlRelFin=('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
       +'<title>Relatório Financeiro — '+esc(c.nome)+' · '+mesNome+'</title>'
@@ -35157,7 +35183,7 @@ function montarRelatorioIRAnualHTML(pessoa,anoBase,dados){
   var temFundosImobBR=tiposBR.indexOf("fii")>=0||tiposBR.indexOf("fiagro")>=0||tiposBR.indexOf("fundo_infra")>=0;
 
   var css='<style>'
-    +'@import url("https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap");'
+    +_cvCssFontesRelatorio()
     +'*{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
     +'html,body{background:#F1F3F8;color:#0A1628;font-family:"Outfit",sans-serif;-webkit-font-smoothing:antialiased;font-size:11px;line-height:1.55}'
     +'@page{size:A4;margin:0}'
@@ -42616,7 +42642,7 @@ function gerarRelatorioGFModeloHtml(c,opts){
     htmlPages+=page("observacoes",ttl("📋","Observações e ","Próximos Passos","")+'<div class="gf-card" style="padding:6px 20px">'+pontosHtml+'</div>'+funcHtml+planoHtml+fim);
   }
 
-  var css='@import url("https://fonts.googleapis.com/css2?family=Outfit:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,700;1,800&family=Cormorant+Garamond:ital,wght@1,400;1,500;1,600&family=JetBrains+Mono:wght@400;500;700&display=swap");'
+  var css=_cvCssFontesRelatorio()
     +'*{box-sizing:border-box}html,body{margin:0;padding:0}'
     +'body{font-family:Outfit,-apple-system,sans-serif;background:#0A1628;color:#0A1628;font-size:11px;line-height:1.45;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
     +'.gf-mono{font-family:"JetBrains Mono",monospace;font-weight:500}'
@@ -46215,7 +46241,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"575")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"576")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -46557,7 +46583,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '575'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
+  var SW_VERSION = '576'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
