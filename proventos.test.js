@@ -1,5 +1,6 @@
 /* v572: importação do histórico de proventos do Gorila (parser + médias Brasil/exterior). Só dados inventados.
    Lê do index.html o bloco "v572 PROVENTOS PARSER" e os helpers de proventos (proventoEmBRL … kpisProventos). */
+process.env.TZ = "America/Sao_Paulo"; /* v577: o horário de Brasília é o que pegava o bug do dia 1º */
 var fs = require("fs");
 var vm = require("vm");
 var html = fs.readFileSync(__dirname + "/index.html", "utf8");
@@ -14,7 +15,7 @@ var auto = trecho("/* ===== v572 PROVENTOS GORILA AUTO START", "/* ===== v573 YI
 var yieldH = trecho("/* ===== v573 YIELD RENDA PASSIVA START", "/* === FEE BASE");
 var ctx = { console: console };
 vm.createContext(ctx);
-vm.runInContext(parser + "\n" + helpers + "\n" + auto + "\n" + yieldH + "\nthis.R={parse:cvParseProventosGorila,ext:proventoEhExterior,kpis:kpisProventos,porMes:proventosPorMes,arq:cvProventosDoArquivoGorila,mesclar:cvMesclarProventosGorila,idg:cvIdProventoGorila,nomeArq:cvNomeDoArquivoProventos,ehArq:cvEhArquivoProventos,base:cvEhAtivoBaseRendaPassiva,rf:cvEhRendaFixaOuCaixa,custo:cvCustoAquisicaoBRL,yld:cvKpisRendaPassiva,fmt:cvFmtPct};", ctx);
+vm.runInContext(parser + "\n" + helpers + "\n" + auto + "\n" + yieldH + "\nthis.R={parse:cvParseProventosGorila,ext:proventoEhExterior,kpis:kpisProventos,porMes:proventosPorMes,arq:cvProventosDoArquivoGorila,mesclar:cvMesclarProventosGorila,idg:cvIdProventoGorila,nomeArq:cvNomeDoArquivoProventos,ehArq:cvEhArquivoProventos,base:cvEhAtivoBaseRendaPassiva,rf:cvEhRendaFixaOuCaixa,custo:cvCustoAquisicaoBRL,yld:cvKpisRendaPassiva,fmt:cvFmtPct,rfProv:cvProventoDeRendaFixa,idxMes:cvIdxMesProvento};", ctx);
 var R = ctx.R, falhas = 0;
 function truth(nome, c) { if (!c) { falhas++; console.error("FALHOU " + nome); } else console.log("ok " + nome); }
 function eq(nome, a, b) { var ok = JSON.stringify(a) === JSON.stringify(b); truth(nome + (ok ? "" : " (" + JSON.stringify(a) + " != " + JSON.stringify(b) + ")"), ok); }
@@ -134,9 +135,12 @@ truth("FII e FI-Infra (classe Renda Variável) entram na base", R.base(at[0]) &&
 truth("ação no exterior entra na base", R.base(at[2]));
 truth("SHY e BOXX (renda fixa / caixa no exterior) ficam de fora da base", !R.base(at[3]) && !R.base(at[4]) && R.rf(at[3]) && R.rf(at[4]));
 truth("Tesouro e caixa ficam de fora", !R.base(at[5]) && !R.base(at[6]) && R.rf(at[5]) && R.rf(at[6]));
-eq("custo de ação do exterior com PM já em R$ não multiplica câmbio (q×pm=1000, não 5500)", R.custo(at[2], 5.5), 1000);
+eq("v577: custo de ação do exterior = q × PM (em dólar no Gorila) × câmbio (10×100×5,5 = 5500)", R.custo(at[2], 5.5), 5500);
+eq("v577: cliente do exterior (moeda nativa) não converte", R.custo(at[2], 5.5, true), 1000);
+var perdedor = { tk: "SGML", tp: "stock_us", posR: 876.54, qtd: 37.56162026, pm: 32.57, pa: 23.34, _gClasse: "Investimento No Exterior" };
+eq("v577: ativo no exterior que perdeu valor (PM maior que o preço em R$) também converte o PM de dólar", Math.round(R.custo(perdedor, 5.57)), Math.round(37.56162026 * 32.57 * 5.57));
 var usdPm = { tk: "MSFT", tp: "stock_us", posR: 5500, qtd: 10, pm: 80, pa: 100, _gClasse: "Investimento No Exterior" };
-eq("custo só converte quando o preço fecha em dólar (q×pa×fx ≈ posição)", Math.round(R.custo(usdPm, 5.5)), 4400);
+eq("custo converte o PM em dólar pelo câmbio (10×80×5,5)", Math.round(R.custo(usdPm, 5.5)), 4400);
 var hoje = new Date(2026, 11, 1); /* 1/12/2026 */
 var cli = { proventos: [
   { ativo: "ABCD11", tipo: "rendimento", dataPagamento: "2026-06-10", valor: 120, moeda: "BRL" },
@@ -149,9 +153,9 @@ var cli = { proventos: [
 var y = R.yld(cli, at, { hoje: hoje, cambio: 5.5 });
 eq("numerador: só RV (120+80+50), SHY e Tesouro fora, velho fora", [Math.round(y.recebido), y.nProv, y.nProvRF], [250, 3, 2]);
 eq("patrimônio da base: FII+FI-Infra+AAPL, sem SHY/BOXX/LFT/caixa", [y.pat, y.patBR, y.patEXT, y.nAtivos], [20000, 12000, 8000, 3]);
-eq("custo da base (8000+1800+1000)", [y.custo, y.custoBR, y.custoEXT], [10800, 9800, 1000]);
+eq("custo da base (8000+1800+5500: PM do exterior em dólar × 5,5)", [y.custo, y.custoBR, y.custoEXT], [15300, 9800, 5500]);
 eq("DY geral / BR / EXT", [+y.dy.toFixed(4), +y.dyBR.toFixed(4), +y.dyEXT.toFixed(4)], [1.25, 1.6667, 0.625]);
-eq("DoC geral / BR / EXT", [+y.doc.toFixed(4), +y.docBR.toFixed(2), +y.docEXT.toFixed(2)], [+(250/10800*100).toFixed(4), +((200/9800)*100).toFixed(2), 5]);
+eq("DoC geral / BR / EXT", [+y.doc.toFixed(4), +y.docBR.toFixed(2), +y.docEXT.toFixed(2)], [+(250/15300*100).toFixed(4), +((200/9800)*100).toFixed(2), +((50/5500)*100).toFixed(2)]);
 var soRF = R.yld({ proventos: [{ ativo: "LFT 2027", tipo: "rendimento", dataPagamento: "2026-06-15", valor: 200, moeda: "BRL" }] }, [at[5]], { hoje: hoje });
 eq("carteira só de renda fixa: DY e DoC zerados (não usa patrimônio total)", [soRF.dy, soRF.doc, soRF.pat, soRF.recebido], [0, 0, 0, 0]);
 eq("formato pt-BR do percentual", R.fmt(12.641), "12,64%");
@@ -160,5 +164,22 @@ truth("rótulos: patrimônio em renda variável", html.indexOf("recebido / patri
 truth("barra lateral deriva a versão de CV_VERSAO, não fica em v571", /\{"v"\+\(typeof CV_VERSAO==="string"&&CV_VERSAO\?CV_VERSAO:"\d{3}"\)\}/.test(html) && /var CV_VERSAO="\d{3}"/.test(html));
 var relY = trecho("v573: DY/DoC só sobre renda variável", "MOVIMENTAÇÕES DO PERÍODO");
 truth("relatório: sem termos internos na seção de yield", !/Gorila|importad|extrato/i.test(relY.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")));
+/* ===== v577: renda passiva do relatório (carteira auditada: CDB e ETFs de renda fixa somados, DoC do exterior ~5x, dia 1º no mês errado) ===== */
+truth("v577: juro de CDB com ticker 'CDB_PRE_17.5_…' é renda fixa", R.rfProv({ ativo: "CDB_PRE_17.5_92894922000108_2024_12_18_2026_05_25" }, {}) === true);
+truth("v577: LFT/LTN/NTN-B/LCI/LCA/CRI/CRA/debênture continuam renda fixa", ["LFT 2027", "NTNB PRINCIPAL", "LCA_BANCO", "CRI123", "DEB_XPTO", "LTN-2028"].every(function (t) { return R.rfProv({ ativo: t }, {}) === true; }));
+truth("v577: FI-Infra DEBA11, ações e ETFs de ações NÃO são renda fixa", ["DEBA11", "CRFB3", "LCAM3", "KDIF11", "VOO", "COST", "O"].every(function (t) { return R.rfProv({ ativo: t }, {}) === false; }));
+truth("v577: ETF de renda fixa (TIP, TFLO, GOVT) é renda fixa", ["TIP", "TFLO", "GOVT"].every(function (t) { return R.rfProv({ ativo: t }, {}) === true; }));
+var arqRF = JSON.stringify({ formato: "courinvest-proventos-v1", portfolio: "Cliente Exemplo", eventos: [
+  { eventType: "CASH_INCOME", symbol: "CDB_PRE_17.5_123_2024_12_18_2026_05_25", type: "CORPORATE_BONDS_CDB", assetClass: "FIXED INCOME", fixingDate: "2026-05-25", paymentDate: "2026-05-25", receivedValue: 7496.03, unitValue: 7496.03, quantity: 1, paymentCurrency: "BRL", broker: "RICO DTVM" },
+  { eventType: "CASH_INCOME", symbol: "ABCD11", type: "FII", assetClass: "STOCKS", fixingDate: "2026-05-03", paymentDate: "2026-05-10", receivedValue: 21, unitValue: 1, quantity: 21, paymentCurrency: "BRL", broker: "CORRETORA X" }
+] });
+var rfImp = R.arq(arqRF, "2026-12-01");
+eq("v577: importador não traz o juro do CDB como provento", [rfImp.eventos.length, rfImp.eventos[0].ticker, rfImp.ignorados.length, /renda fixa/.test(rfImp.ignorados[0].motivo)], [1, "ABCD11", 1, true]);
+eq("v577: pagamento no dia 1º fica no mês certo (dez/2026 = índice 12 de uma janela que começa em dez/2025)", [R.idxMes("2026-12-01", 2025, 11), R.idxMes("2026-04-01", 2025, 11), R.idxMes("2026-11-30", 2025, 11), R.idxMes("2025-12-01", 2025, 11), R.idxMes("lixo", 2025, 11)], [12, 4, 11, 0, null]);
+truth("v577: o bug existia — new Date('2026-04-01') cai em março no horário de Brasília", new Date("2026-04-01").getMonth() === 2);
+truth("v577: relatório filtra renda fixa nos cartões, no gráfico e no Ganho Líquido", /_porTkProvRel/.test(html) && /!cvProventoDeRendaFixa\(p,_porTkProvRel\)/.test(html) && /cvProventoDeRendaFixa\(p,_porTkGraf\)/.test(html) && /cvProventoDeRendaFixa\(p,_porTkGanho\)/.test(html));
+truth("v577: gráfico mensal usa o helper do mês (sem new Date na data de pagamento)", /cvIdxMesProvento\(p\.dataPagamento,dtGraphIni\.getFullYear\(\),dtGraphIni\.getMonth\(\)\)/.test(html) && !/var pData=new Date\(p\.dataPagamento\)/.test(html));
+truth("v577: Ganho Líquido só soma proventos até o mês do relatório", /_limGanho/.test(html));
+truth("v577: DoC do relatório usa o câmbio do mês e respeita cliente do exterior", /semConversaoCambial:/.test(html));
 console.log(falhas ? falhas + " falha(s)" : "tudo ok");
 process.exit(falhas ? 1 : 0);
