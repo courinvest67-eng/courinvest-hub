@@ -283,14 +283,15 @@ document.addEventListener("DOMContentLoaded", function() {
   }, 4000);
 });
 </script>
-<script>var CV_VERSAO="579";</script>
-<script src="couri-core.js?v=579"></script>
-<script src="portal-core.js?v=579"></script>
-<script src="cotacoes-core.js?v=579"></script>
-<script src="vencimentos-core.js?v=579"></script>
-<script src="familia-core.js?v=579"></script>
-<script src="envio-core.js?v=579"></script>
-<script src="relatorio-fontes-core.js?v=579"></script>
+<script>var CV_VERSAO="580";</script>
+<script src="couri-core.js?v=580"></script>
+<script src="portal-core.js?v=580"></script>
+<script src="cotacoes-core.js?v=580"></script>
+<script src="vencimentos-core.js?v=580"></script>
+<script src="saldos-core.js?v=580"></script>
+<script src="familia-core.js?v=580"></script>
+<script src="envio-core.js?v=580"></script>
+<script src="relatorio-fontes-core.js?v=580"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -2900,6 +2901,227 @@ const cvSugerirClienteEFG=function(lista,carteiraId){
   return {id:"",motivo:"",colisao:[]};
 };
 /* ===== v578 IMPORT NOME E EFG END ===== */
+/* ===== v580 SALDOS EM CONTA START =====
+   Saldo das contas correntes/poupanças dos clientes de Gestão Financeira (CSV diário do Meuvista) e alerta interno "Saldo parado"
+   (dinheiro parado na conta: avisar o cliente para investir). USO INTERNO: nada disto entra no Painel do Cliente nem em PDF.
+   Guardado num documento próprio (workspaces/saldos_cc), fora do documento principal, que tem teto de 1 MiB.
+   A família do arquivo só é importada para o cliente cujo nome bate (mesma regra da trava de nome da v578); sem cliente ou com
+   mais de um candidato, fica numa lista para vincular à mão — nunca é importada para o cliente errado. */
+const CvSaldosLoja={estado:null,carregado:false,erro:"",subs:[],iniciado:false};
+const cvSaldosNotificar=function(){CvSaldosLoja.subs.slice().forEach(function(f){try{f()}catch(e){}})};
+const cvSaldosIniciar=function(){
+  if(CvSaldosLoja.iniciado)return;
+  if(window._cvPreview){CvSaldosLoja.iniciado=true;CvSaldosLoja.estado=window._cvPreviewSaldos||SaldosCore.estadoVazio();CvSaldosLoja.carregado=true;return}
+  if(!window._fbDB||typeof SaldosCore==="undefined")return;
+  CvSaldosLoja.iniciado=true;
+  window._fbDB.collection("workspaces").doc("saldos_cc").onSnapshot(function(sn){
+    var e=(sn&&sn.exists)?sn.data():null;
+    var base=SaldosCore.estadoVazio();
+    CvSaldosLoja.estado=e?Object.assign(base,e):base;
+    CvSaldosLoja.carregado=true;CvSaldosLoja.erro="";cvSaldosNotificar();
+  },function(err){CvSaldosLoja.erro=String((err&&err.message)||err||"erro");CvSaldosLoja.carregado=true;cvSaldosNotificar()});
+};
+const cvSaldosLerAtual=function(){
+  if(window._cvPreview||!window._fbDB)return Promise.resolve(CvSaldosLoja.estado||SaldosCore.estadoVazio());
+  return window._fbDB.collection("workspaces").doc("saldos_cc").get().then(function(sn){return (sn&&sn.exists)?Object.assign(SaldosCore.estadoVazio(),sn.data()):SaldosCore.estadoVazio()});
+};
+const cvSaldosGravar=function(novo){
+  if(window._cvPreview){CvSaldosLoja.estado=novo;cvSaldosNotificar();return Promise.resolve()}
+  return window._fbDB.collection("workspaces").doc("saldos_cc").set(novo).then(function(){CvSaldosLoja.estado=novo;cvSaldosNotificar()});
+};
+const cvSaldosCasar=function(grupos,clientes,aliases){
+  return SaldosCore.casarFamilias(grupos,clientes,function(nomeFam,c){return cvArquivoBateComFicha(nomeFam,c)},aliases);
+};
+function useSaldosCC(){
+  const[,sTick]=useState(0);
+  useEffect(function(){
+    cvSaldosIniciar();
+    var f=function(){sTick(function(x){return x+1})};
+    CvSaldosLoja.subs.push(f);
+    return function(){CvSaldosLoja.subs=CvSaldosLoja.subs.filter(function(x){return x!==f})};
+  },[]);
+  return {estado:CvSaldosLoja.estado,carregado:CvSaldosLoja.carregado,erro:CvSaldosLoja.erro};
+}
+/* alertas "Saldo parado" já ligados ao cadastro: [{cid, nome, valor, dias, instituicoes, texto}] */
+const cvSaldosAlertas=function(estado,clientes){
+  if(!estado||typeof SaldosCore==="undefined")return [];
+  var porId={};(clientes||[]).forEach(function(c){if(c&&c.id)porId[c.id]=c});
+  return SaldosCore.avaliarTodos(estado,SaldosCore.hojeISO()).filter(function(a){return a.alerta&&porId[a.cid]}).map(function(a){
+    return {cid:a.cid,nome:porId[a.cid].nome,valor:a.valor,dias:a.dias,instituicoes:a.instituicoes,texto:SaldosCore.textoAlerta(a)};
+  });
+};
+const cvSaldosFmtData=function(iso){var m=String(iso||"").match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[3]+"/"+m[2]+"/"+m[1]:"—"};
+/* cartão na ficha do cliente (aba Controle financeiro) */
+function SaldosFichaCard({c}){
+  const sc=useSaldosCC();
+  var reg=sc.estado&&sc.estado.clientes&&sc.estado.clientes[c.id];
+  var av=reg?SaldosCore.avaliarCliente(reg,sc.estado.cfg,SaldosCore.hojeISO()):null;
+  var F=SaldosCore.fmtBRL;
+  return (
+    <Cd style={{padding:16,borderLeft:av&&av.alerta?"4px solid #DC2626":undefined}} hov={false}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+        <div style={{fontSize:15,fontWeight:800,color:T.t1}} id="cv-saldos-ficha">Saldo em conta corrente</div>
+        {av&&av.alerta&&<Bg c="red">💤 Saldo parado</Bg>}
+        {av&&av.dadosAntigos&&<Bg c="orange">Dados antigos</Bg>}
+      </div>
+      <div style={{fontSize:11,color:T.t3,margin:"2px 0 10px"}}>Uso interno — não aparece para o cliente. Fonte: Meuvista.</div>
+      {!reg?<div style={{fontSize:12,color:T.t3}}>Sem saldo importado para este cliente. Importe o CSV em “Saldos em conta”.</div>:(
+        <div>
+          <div style={{display:"flex",gap:18,flexWrap:"wrap",alignItems:"baseline"}}>
+            <div><div style={{fontSize:10,color:T.t3,fontWeight:700}}>SALDO ATUALIZADO</div><div style={{fontSize:22,fontWeight:800,color:av.alerta?"#DC2626":T.t1}}>{F(av.total)}</div></div>
+            {av.alerta&&<div><div style={{fontSize:10,color:T.t3,fontWeight:700}}>PARADO HÁ</div><div style={{fontSize:22,fontWeight:800,color:"#DC2626"}}>{av.dias} dias</div></div>}
+            <div style={{fontSize:11,color:T.t3}}>Coleta de {cvSaldosFmtData(reg.coleta)} · alerta a partir de {F(av.limite)} por {av.diasMin} dias</div>
+          </div>
+          {av.desatualizadas.length>0&&<div style={{marginTop:8,fontSize:11,color:"#B45309",fontWeight:700}}>⚠ Desatualizado no Meuvista: {av.desatualizadas.join(", ")} (fora do alerta; saldo de {F(av.totalVelho)} pode estar velho)</div>}
+          <div style={{marginTop:10,display:"flex",flexDirection:"column",gap:4}}>
+            {reg.contas.map(function(a,i){return (
+              <div key={i} style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:12,padding:"6px 0",borderTop:i?"1px solid var(--w3)":"none"}}>
+                <span style={{color:T.t2}}>{a.inst} · {a.tp==="poup"?"Poupança":"Conta corrente"}{a.fim?" ••"+a.fim:""}{a.integ!=="ok"?<span style={{color:"#B45309",fontWeight:700}}> · desatualizado{a.ult?" desde "+cvSaldosFmtData(a.ult):""}</span>:null}</span>
+                <span style={{fontWeight:700,color:a.integ==="ok"?T.t1:T.t3}}>{F(a.saldo)}</span>
+              </div>);})}
+          </div>
+        </div>
+      )}
+    </Cd>
+  );
+}
+/* página "Saldos em conta" */
+function SaldosView({data:d,onGoClient}){
+  const sc=useSaldosCC();
+  const[msg,sMsg]=useState(null);
+  const[pend,sPend]=useState(null); /* última leitura: famílias sem cliente / ambíguas, para vincular à mão */
+  const[busy,sBusy]=useState(false);
+  const[lim,sLim]=useState(null);
+  const[dias,sDias]=useState(null);
+  var estado=sc.estado||SaldosCore.estadoVazio();
+  var limV=lim!=null?lim:String(estado.cfg.limite),diasV=dias!=null?dias:String(estado.cfg.dias);
+  var hoje=SaldosCore.hojeISO(),F=SaldosCore.fmtBRL;
+  var porId={};(d.cl||[]).forEach(function(c){if(c&&c.id)porId[c.id]=c});
+  var linhas=SaldosCore.avaliarTodos(estado,hoje).filter(function(a){return porId[a.cid]});
+  var nAlertas=linhas.filter(function(a){return a.alerta}).length;
+  var lab={fontSize:10,fontWeight:700,color:T.t3,letterSpacing:.5,marginBottom:4};
+  var inp={padding:"9px 10px",borderRadius:10,border:"1px solid var(--bdrL)",background:"var(--card)",color:T.t1,fontSize:13,width:130};
+  function importar(grupos,data,via){
+    return cvSaldosLerAtual().then(function(atual){
+      var cas=cvSaldosCasar(grupos,d.cl||[],atual.aliases);
+      var novo=SaldosCore.mesclar(atual,cas.casados,data);
+      return cvSaldosGravar(novo).then(function(){return cas});
+    });
+  }
+  function aoEscolher(ev){
+    var f=ev.target.files&&ev.target.files[0];ev.target.value="";
+    if(!f)return;
+    sBusy(true);sMsg(null);sPend(null);
+    f.text().then(function(txt){
+      var lido=SaldosCore.lerCSV(txt);
+      if(lido.erros.length&&!lido.linhas.length){sMsg({t:"erro",x:lido.erros.join(" ")});sBusy(false);return}
+      var grupos=SaldosCore.agruparFamilias(lido.linhas);
+      return importar(grupos,lido.data).then(function(cas){
+        sMsg({t:"ok",x:"Importado: "+cas.casados.length+" cliente"+(cas.casados.length===1?"":"s")+" (coleta de "+cvSaldosFmtData(lido.data)+")."+(lido.erros.length?" "+lido.erros.length+" linha(s) ignorada(s) por erro.":"")});
+        if(cas.semCliente.length||cas.ambiguos.length)sPend({grupos:grupos,data:lido.data,sem:cas.semCliente,amb:cas.ambiguos});
+        sBusy(false);
+      });
+    }).catch(function(e){sMsg({t:"erro",x:"Não consegui importar: "+String((e&&e.message)||e)});sBusy(false)});
+  }
+  function vincular(g,cid){
+    if(!cid)return;
+    var c=porId[cid];
+    if(!c||!window.confirm("Vincular a família «"+g.familia+"» do Meuvista ao cliente «"+c.nome+"»? Os saldos dela serão gravados nesse cliente."))return;
+    sBusy(true);
+    cvSaldosLerAtual().then(function(atual){
+      var al=Object.assign({},atual.aliases);al[g.familiaId||("nm:"+SaldosCore.norm(g.familia))]=cid;
+      var gg=Object.assign({},g);
+      var novo=SaldosCore.mesclar(Object.assign({},atual,{aliases:al}),[{grupo:gg,cliente:c,via:"vinculo"}],g.data);
+      if(!g.familiaId)novo.aliases["nm:"+SaldosCore.norm(g.familia)]=cid;
+      return cvSaldosGravar(novo);
+    }).then(function(){
+      sPend(function(p){return p?Object.assign({},p,{sem:p.sem.filter(function(x){return x!==g}),amb:p.amb.filter(function(x){return x.grupo!==g})}):p});
+      sMsg({t:"ok",x:"«"+g.familia+"» vinculada a "+c.nome+" e importada."});sBusy(false);
+    }).catch(function(e){sMsg({t:"erro",x:"Não consegui vincular: "+String((e&&e.message)||e)});sBusy(false)});
+  }
+  function salvarCfg(){
+    var l=parseFloat(String(limV).replace(/\./g,"").replace(",", ".")),n=parseInt(diasV,10);
+    if(!(l>0)||!(n>=1)){sMsg({t:"erro",x:"Informe um valor maior que zero e pelo menos 1 dia."});return}
+    cvSaldosLerAtual().then(function(atual){return cvSaldosGravar(Object.assign({},atual,{cfg:{limite:l,dias:n}}))})
+      .then(function(){sLim(null);sDias(null);sMsg({t:"ok",x:"Regra salva: "+F(l)+" por "+n+" dia"+(n>1?"s":"")+"."})})
+      .catch(function(e){sMsg({t:"erro",x:"Não consegui salvar: "+String((e&&e.message)||e)})});
+  }
+  var clientesOrd=(d.cl||[]).filter(function(c){return c&&c.status!=="inativo"}).slice().sort(function(a,b){return String(a.nome).localeCompare(String(b.nome),"pt-BR")});
+  return (
+    <div id="cv-saldos-pagina" style={{display:"flex",flexDirection:"column",gap:14}}>
+      <Cd style={{padding:18}} hov={false}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10,flexWrap:"wrap"}}>
+          <div>
+            <div style={{fontSize:18,fontWeight:800,color:T.t1}}>Saldos em conta</div>
+            <div style={{fontSize:12,color:T.t3,marginTop:2,maxWidth:560,lineHeight:1.5}}>Saldo das contas correntes e poupanças dos clientes de gestão financeira (Meuvista). Serve para avisar o cliente quando há dinheiro parado. <b>Uso interno</b>: nada disto aparece no Painel do Cliente nem nos relatórios.</div>
+          </div>
+          <div style={{display:"flex",gap:8,alignItems:"center"}}>
+            {nAlertas>0?<Bg c="red">{nAlertas} com saldo parado</Bg>:<Bg c="green">Nenhum saldo parado</Bg>}
+          </div>
+        </div>
+        <div style={{display:"flex",gap:14,flexWrap:"wrap",alignItems:"flex-end",marginTop:16}}>
+          <label style={{cursor:busy?"wait":"pointer"}}>
+            <input id="cv-saldos-arquivo" type="file" accept=".csv,text/csv" onChange={aoEscolher} disabled={busy} style={{display:"none"}}/>
+            <span style={{display:"inline-flex",padding:"10px 18px",borderRadius:12,background:T.grd,color:"var(--on-accent)",fontWeight:700,fontSize:13}}>{busy?"Importando…":"📥 Importar CSV de saldos"}</span>
+          </label>
+          <div><div style={lab}>VALOR MÍNIMO (R$)</div><input style={inp} value={limV} onChange={function(e){sLim(e.target.value)}} inputMode="decimal"/></div>
+          <div><div style={lab}>DIAS SEGUIDOS</div><input style={{...inp,width:90}} value={diasV} onChange={function(e){sDias(e.target.value)}} inputMode="numeric"/></div>
+          <Bt v="secondary" onClick={salvarCfg}>Salvar regra</Bt>
+        </div>
+        {msg&&<div style={{marginTop:12,padding:"8px 12px",borderRadius:10,fontSize:12,fontWeight:700,background:msg.t==="ok"?"rgba(22,163,74,.1)":"rgba(220,38,38,.1)",color:msg.t==="ok"?"#15803D":"#B91C1C"}}>{msg.x}</div>}
+        {sc.erro&&<div style={{marginTop:12,fontSize:12,color:"#B91C1C"}}>Não consegui ler os saldos guardados: {sc.erro}</div>}
+      </Cd>
+
+      {pend&&(pend.sem.length>0||pend.amb.length>0)&&<Cd style={{padding:18}} hov={false}>
+        <div style={{fontSize:14,fontWeight:800,color:"#B45309"}}>⚠ Famílias que não foram importadas</div>
+        <div style={{fontSize:11,color:T.t3,margin:"2px 0 10px"}}>Não achei um único cliente com esse nome. Nada foi gravado para elas. Se for o caso, escolha o cliente certo e vincule (a escolha fica guardada para os próximos arquivos).</div>
+        {pend.sem.map(function(g,i){return <SaldosPendLinha key={"s"+i} g={g} cands={clientesOrd} onVincular={vincular} motivo="sem cliente com esse nome" total={g.total}/>})}
+        {pend.amb.map(function(a,i){return <SaldosPendLinha key={"a"+i} g={a.grupo} cands={a.candidatos} onVincular={vincular} motivo={"mais de um cliente serve: "+a.candidatos.map(function(c){return c.nome}).join(", ")} total={a.grupo.total}/>})}
+      </Cd>}
+
+      <Cd style={{padding:18}} hov={false}>
+        <div style={{fontSize:14,fontWeight:800,color:T.t1,marginBottom:10}}>Clientes com saldo importado</div>
+        {!sc.carregado?<div style={{fontSize:12,color:T.t3}}>Carregando…</div>:linhas.length===0?<div style={{fontSize:12,color:T.t3}}>Nenhum saldo importado ainda. Use “Importar CSV de saldos”.</div>:(
+          <div style={{overflowX:"auto"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+              <thead><tr style={{textAlign:"left",color:T.t3,fontSize:10,letterSpacing:.5}}>
+                <th style={{padding:"6px 8px"}}>CLIENTE</th><th style={{padding:"6px 8px",textAlign:"right"}}>SALDO ATUALIZADO</th><th style={{padding:"6px 8px"}}>SITUAÇÃO</th><th style={{padding:"6px 8px"}}>INSTITUIÇÕES</th><th style={{padding:"6px 8px"}}>COLETA</th>
+              </tr></thead>
+              <tbody>
+                {linhas.map(function(a){var c=porId[a.cid];return (
+                  <tr key={a.cid} onClick={function(){onGoClient&&onGoClient(c)}} style={{borderTop:"1px solid var(--w3)",cursor:"pointer",background:a.alerta?"rgba(220,38,38,.05)":"transparent"}}>
+                    <td style={{padding:"9px 8px",fontWeight:700,color:T.t1}}>{c.nome}</td>
+                    <td style={{padding:"9px 8px",textAlign:"right",fontWeight:800,color:a.alerta?"#DC2626":T.t1}}>{F(a.total)}</td>
+                    <td style={{padding:"9px 8px"}}>
+                      {a.alerta?<Bg c="red">💤 Parado há {a.dias} dias</Bg>:a.dadosAntigos?<Bg c="orange">Dados antigos</Bg>:a.total>=a.limite?<Bg c="orange">Alto há {a.dias} dia{a.dias===1?"":"s"}</Bg>:<Bg c="green">Ok</Bg>}
+                      {a.desatualizadas.length>0&&<span style={{marginLeft:6}}><Bg c="orange">⚠ {a.desatualizadas.join(", ")} desatualizado</Bg></span>}
+                    </td>
+                    <td style={{padding:"9px 8px",color:T.t2}}>{a.instituicoes.map(function(i){return i.inst+" "+F(i.saldo)}).join(" · ")||"—"}</td>
+                    <td style={{padding:"9px 8px",color:T.t3}}>{cvSaldosFmtData(a.coleta)}</td>
+                  </tr>);})}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div style={{fontSize:10,color:T.t3,marginTop:10,lineHeight:1.5}}>Só contas “Atualizado” no Meuvista entram no valor e no alerta. Conta “Desatualizada” fica de fora (o saldo pode estar velho) e mostra um aviso. A data de atualização é por instituição.</div>
+      </Cd>
+    </div>
+  );
+}
+function SaldosPendLinha({g,cands,onVincular,motivo,total}){
+  const[sel,sSel]=useState("");
+  return (
+    <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",padding:"8px 0",borderTop:"1px solid var(--w3)"}}>
+      <div style={{flex:"1 1 220px"}}><div style={{fontSize:12,fontWeight:700,color:T.t1}}>{g.familia}</div><div style={{fontSize:10,color:T.t3}}>{motivo} · {SaldosCore.fmtBRL(total)}</div></div>
+      <select value={sel} onChange={function(e){sSel(e.target.value)}} style={{padding:"8px",borderRadius:10,border:"1px solid var(--bdrL)",background:"var(--card)",color:T.t1,fontSize:12,maxWidth:240}}>
+        <option value="">Escolher cliente…</option>
+        {cands.map(function(c){return <option key={c.id} value={c.id}>{c.nome}</option>})}
+      </select>
+      <Bt v="secondary" style={{padding:"8px 14px",fontSize:12}} onClick={function(){onVincular(g,sel)}}>Vincular</Bt>
+    </div>
+  );
+}
+/* ===== v580 SALDOS EM CONTA END ===== */
 
 /* Patrimônio exibido (mesma prioridade do card antigo da lista: patGorila > pat > soma dos ativos importados) */
 const cvPatCli=function(c){var p=(c&&(c.patGorila||c.pat))||0;if(!p&&c&&c._ativosImport&&c._ativosImport.length>0)p=c._ativosImport.reduce(function(s,at){return s+(at.posR||at.qtd*at.pa||0)},0);return cvPatComEFG(c,p);};
@@ -4666,6 +4888,7 @@ var cvEnvioGuarda=(function(){
 var cvEnviosAtivos={}; /* trava contra envio em dobro (mesmo cliente, ao mesmo tempo) */
 
 function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Configurar E-mail" do painel de envio dava erro) */
+  const saldosCC=useSaldosCC(); /* v580: alerta interno "Saldo parado" */
   const[dt,sDt]=useState("geral");
   /* Busca por nome — usada na aba "💰 Receita" pra filtrar as listas "Por cliente" (GP e GF) */
   const[buscaReceita,sBuscaReceita]=useState("");
@@ -5701,6 +5924,23 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
             var lb=(["","jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"][+pp[1]]||"")+"/"+pp[0].slice(2);
             return <div onClick={function(){if(goTo)goTo("financeiro");}} style={{marginBottom:12,padding:"8px 12px",borderRadius:10,background:"#fff",border:"1px solid rgba(180,83,9,0.35)",color:"#9A3412",fontSize:12,fontWeight:600,cursor:goTo?"pointer":"default"}}>Fees de {lb}: {conf.tot.pendentes} cliente{conf.tot.pendentes>1?"s":""} não pago{conf.tot.pendentes>1?"s":""} ou pago{conf.tot.pendentes>1?"s":""} a menor.</div>;
           })()}
+          {/* v580: saldo parado em conta corrente (Meuvista) — só interno, visível já na Visão Geral */}
+          {(function(){
+            var sp=cvSaldosAlertas(saldosCC.estado,clAtivos);
+            if(!sp.length)return null;
+            return <Cd style={{padding:"14px 18px",marginBottom:12,borderLeft:"4px solid #DC2626"}} hov={false}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:8}}>
+                <div style={{fontSize:13,fontWeight:800,color:T.t1}}>💤 Saldo parado em conta corrente <span style={{fontSize:11,color:T.t3,fontWeight:600}}>· avisar o cliente para investir</span></div>
+                <span onClick={function(){if(goTo)goTo("saldos");}} style={{fontSize:11,color:T.gold,fontWeight:700,cursor:"pointer"}}>Ver todos →</span>
+              </div>
+              {sp.slice(0,5).map(function(sa){var cli=cl.find(function(x){return x.id===sa.cid});return (
+                <div key={sa.cid} onClick={function(){if(cli)os(cli);}} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"7px 0",borderTop:"1px solid var(--w3)",cursor:"pointer",fontSize:12}}>
+                  <span style={{fontWeight:700,color:T.t1}}>{sa.nome}<span style={{fontWeight:500,color:T.t3}}> · {sa.instituicoes.map(function(i){return i.inst}).join(", ")}</span></span>
+                  <span style={{whiteSpace:"nowrap"}}><b style={{color:"#DC2626"}}>{fm(sa.valor)}</b> <span style={{color:T.t3}}>há {sa.dias} dias</span></span>
+                </div>);})}
+              {sp.length>5&&<div style={{fontSize:10,color:T.t3,marginTop:6}}>+ {sp.length-5} outros</div>}
+            </Cd>;
+          })()}
           <div style={{display:"grid",gridTemplateColumns:isMob?"1fr":"1.5fr 1fr 1fr",gap:10,marginBottom:16}}>
             <Cd style={{padding:isMob?"14px 16px":"18px 22px",cursor:"pointer"}} hov={true} glow onClick={function(){sDashDetalhes(true);sSubTab("patrimonio");sShowAum(!showAum);}}>
               <div style={{fontSize:isMob?9:10,color:T.t3,fontWeight:700,letterSpacing:.6,textTransform:"uppercase"}}>Patrimônio total sob gestão</div>
@@ -6383,6 +6623,8 @@ function Dash({data:d,dp,onSel:os,goTo}){ /* v571: dp (antes faltava — o "Conf
               }
             });
             
+            /* v580: saldo parado em conta corrente (Meuvista) — só interno */
+            cvSaldosAlertas(saldosCC.estado,clAtivos).forEach(function(sa){alertas.push({sev:"alta",ic:"💤",cid:sa.cid,nm:sa.nome,msg:sa.texto})});
             alertas.sort(function(a,b){return (a.sev==="alta"?0:1)-(b.sev==="alta"?0:1)});
             
             /* ========= 2) EVENTOS DO MÊS ========= */
@@ -12514,6 +12756,7 @@ function ControleFinanceiroView(props){
   };
   return (
     <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <SaldosFichaCard c={c}/>
       <Cd style={{padding:16}} hov={false}>
         <div id="cv-controle-acesso">
           <div style={{fontSize:15,fontWeight:800,color:T.t1}}>Acesso do cliente</div>
@@ -15114,9 +15357,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var fv=cvClienteRelatorio(c);if(!fv)return false;
     /* v571: garante o familia-core.js desta versão antes de montar a família (um arquivo velho em
        cache do navegador junto com o index.html novo somava os ativos da família errado) */
-    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="579")&&!_recarregou&&typeof document!=="undefined"){
+    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="580")&&!_recarregou&&typeof document!=="undefined"){
       sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
-      var _sc=document.createElement("script");_sc.src="familia-core.js?v=579&t="+Date.now();
+      var _sc=document.createElement("script");_sc.src="familia-core.js?v=580&t="+Date.now();
       _sc.onload=_sc.onerror=function(){gerarRelFamilia(tipo,true);};
       document.head.appendChild(_sc);return true;
     }
@@ -41043,7 +41286,7 @@ function PropostasView({data,dispatch}){
   return null;
 }
 
-const navItems=[{id:"dashboard",l:"Dashboard",i:"◇"},{id:"clients",l:"Clientes",i:"◎"},{id:"milhas",l:"Couri Mile$",i:"✈️"},{id:"rebal",l:"Rebalanceamento",i:"⚖️"},{id:"vencimentos",l:"Vencimentos",i:"⏰"},{id:"simuladores",l:"Simuladores",i:"🧮"},{id:"financeiro",l:"Financeiro",i:"$"},{id:"parceiros",l:"Parceiros",i:"🤝"},{id:"comercial",l:"Comercial",i:"💼"},{id:"metas",l:"Metas",i:"🎯"},{id:"agenda",l:"Agenda",i:"◫"},{id:"news",l:"Notícias",i:"◆"},{id:"irAnual",l:"Relatório IR",i:"📑"}];
+const navItems=[{id:"dashboard",l:"Dashboard",i:"◇"},{id:"clients",l:"Clientes",i:"◎"},{id:"milhas",l:"Couri Mile$",i:"✈️"},{id:"rebal",l:"Rebalanceamento",i:"⚖️"},{id:"vencimentos",l:"Vencimentos",i:"⏰"},{id:"saldos",l:"Saldos em conta",i:"💤"},{id:"simuladores",l:"Simuladores",i:"🧮"},{id:"financeiro",l:"Financeiro",i:"$"},{id:"parceiros",l:"Parceiros",i:"🤝"},{id:"comercial",l:"Comercial",i:"💼"},{id:"metas",l:"Metas",i:"🎯"},{id:"agenda",l:"Agenda",i:"◫"},{id:"news",l:"Notícias",i:"◆"},{id:"irAnual",l:"Relatório IR",i:"📑"}];
 
 /* ============ AUTH + FIRESTORE SYNC ============ */
 
@@ -45630,6 +45873,26 @@ function cvMontarPreview(){
       aparelhos:[{_id:"demo_celular",nome:"Celular do Igor",plataforma:"iPhone",atualizadoEm:Date.now()-2*3600*1000},{_id:"demo_tablet",nome:"Tablet",plataforma:"Tablet Android",atualizadoEm:Date.now()-26*3600*1000}],
       status:{ultimaExecucao:new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate(),8,0).getTime(),avisosHoje:4,entregues:8,aparelhos:2}};
   }
+  /* v580: ?saldos=1 — saldos em conta de mentira (passa pelo mesmo caminho do CSV real: ler → agrupar → casar → mesclar) */
+  if(/[?&]saldos=1(?:&|$)/.test(typeof location!=="undefined"?location.search:"")&&typeof SaldosCore!=="undefined"){
+    var sdIso=function(n){var x=new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate()+n);return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0")};
+    var sdLinha=function(dia,fam,fid,inst,integ,tipo,saldo,desc,num){return [sdIso(dia)+"T09:12-03:00",fam,fid,inst,"sim",integ,sdIso(dia)+"T02:35-03:00","",desc,num,tipo,saldo,"sim"].join(",")};
+    var sdEst=SaldosCore.estadoVazio();
+    for(var sdD=-4;sdD<=0;sdD++){
+      var sdCsv=[SaldosCore.COLUNAS.join(",")];
+      sdCsv.push(sdLinha(sdD,"Bruno Lima","9001","Itaú","Atualizado","Conta Corrente",(11800+sdD*-150).toFixed(2),"Conta Corrente","11111-1"));
+      sdCsv.push(sdLinha(sdD,"Bruno Lima","9001","Nubank","Atualizado","Conta Corrente","3100.00","NuConta","22222-2"));
+      sdCsv.push(sdLinha(sdD,"Carla Nunes","9002","Inter","Atualizado","Conta Corrente",sdD===0?"8200.00":"900.00","Conta Corrente","33333-3"));
+      sdCsv.push(sdLinha(sdD,"Paula Pinho","9003","Inter","Desatualizado","Conta Corrente","9000.00","Conta Corrente","44444-4"));
+      sdCsv.push(sdLinha(sdD,"Paula Pinho","9003","BTG","Atualizado","Conta Corrente","800.00","BTG Banking","55555-5"));
+      sdCsv.push(sdLinha(sdD,"Ana Martins","9004","Itaú","Atualizado","Poupança","1200.00","Poupança","66666-6"));
+      sdCsv.push(sdLinha(sdD,"Família Fictícia Souza","9005","Bradesco","Atualizado","Conta Corrente","15000.00","Conta Corrente","77777-7"));
+      var sdLido=SaldosCore.lerCSV(sdCsv.join("\n"));
+      var sdCas=SaldosCore.casarFamilias(SaldosCore.agruparFamilias(sdLido.linhas),[ana,bruno,carla,elena,erika,marcos,paula,allan,erikaL],function(nf,c){return cvArquivoBateComFicha(nf,c)},sdEst.aliases);
+      sdEst=SaldosCore.mesclar(sdEst,sdCas.casados,sdLido.data);
+    }
+    window._cvPreviewSaldos=sdEst;
+  }
   if(/[?&]ficha=controle(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
     var dv=new Date(hoje.getFullYear()+2,hoje.getMonth(),hoje.getDate());
     var isoViagem=dv.getFullYear()+"-"+String(dv.getMonth()+1).padStart(2,"0")+"-"+String(dv.getDate()).padStart(2,"0");
@@ -46549,7 +46812,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"579")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"580")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -46735,6 +46998,7 @@ function App({authUser,preview}){
           {pg==="milhas" && <MilesHubView data={d} dispatch={dp} onGoClient={function(c){sPg("clients");sSel(c)}}/>}
           {pg==="rebal" && <RebalanceamentoView data={d} dispatch={dp} onGoClient={function(c){sPg("clients");sSel(c)}}/>}
           {pg==="simuladores" && <SimuladoresView/>}
+          {pg==="saldos" && <SaldosView data={d} onGoClient={function(c){sPg("clients");sSel(c)}}/>}
           {pg==="vencimentos" && <VencimentosView data={d} dispatch={dp} taxasBCB={taxasBCB} taxaBCBStatus={taxaBCBStatus} onGoClient={function(c){sPg("clients");sSel(c)}}/>}
           {pg==="clients" && sel && <CD client={sel} data={d} dispatch={dp} onBack={function(){sSel(null)}} taxasBCB={taxasBCB} taxaBCBStatus={taxaBCBStatus}/>}
           {pg==="financeiro" && <FinanceiroView data={d} dispatch={dp}/>}
@@ -46891,7 +47155,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '579'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
+  var SW_VERSION = '580'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
