@@ -171,10 +171,13 @@ var soRF = R.yld({ proventos: [{ ativo: "LFT 2027", tipo: "rendimento", dataPaga
 eq("carteira só de renda fixa: DY e DoC zerados (não usa patrimônio total)", [soRF.dy, soRF.doc, soRF.pat, soRF.recebido], [0, 0, 0, 0]);
 eq("formato pt-BR do percentual", R.fmt(12.641), "12,64%");
 truth("ficha e relatório usam cvKpisRendaPassiva", html.indexOf("var yld=cvKpisRendaPassiva(c,enr") >= 0 && html.indexOf("var yldRel=cvKpisRendaPassiva(c,enr") >= 0);
-truth("v578: relatório mostra a base usada em cada cartão de yield (Brasil, Exterior, consolidado)", /Base do DY:/.test(html) && /Base do DoC:/.test(html) && /patrimônio em renda variável no Brasil/.test(html) && /patrimônio investido no exterior/.test(html) && /renda variável \(Brasil \+ exterior\)/.test(html));
+truth("v579: relatório mostra a base usada em cada cartão de Dividend Yield (Brasil, Exterior, consolidado)", /Base do DY:/.test(html) && /patrimônio em renda variável no Brasil/.test(html) && /patrimônio investido no exterior/.test(html) && /renda variável \(Brasil \+ exterior\)/.test(html) && /Rendimento da carteira — Dividend Yield/.test(html));
 truth("barra lateral deriva a versão de CV_VERSAO, não fica em v571", /\{"v"\+\(typeof CV_VERSAO==="string"&&CV_VERSAO\?CV_VERSAO:"\d{3}"\)\}/.test(html) && /var CV_VERSAO="\d{3}"/.test(html));
 var relY = trecho("v573: DY/DoC só sobre renda variável", "MOVIMENTAÇÕES DO PERÍODO");
-truth("relatório: sem termos internos na seção de yield", !/Gorila|importad|extrato/i.test(relY.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")));
+var relYVisivel = relY.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+truth("relatório: sem termos internos na seção de yield", !/Gorila|importad|extrato/i.test(relYVisivel));
+truth("v579: na seção de proventos do relatório não aparece DoC, custo de aquisição nem preço médio", !/Dividend on Cost/.test(relYVisivel) && !/Base do DoC:/.test(relYVisivel) && !/custo de aquisição/i.test(relYVisivel) && !/DoC \(Dividend on Cost\)/.test(relYVisivel) && !/preço médio/.test(relYVisivel) && !/base de custo/.test(relYVisivel));
+truth("v579: a ficha de proventos não mostra Investido RV nem DoC", !/\{l:"INVESTIDO RV"/.test(html) && !/\{l:"DoC \(12M\)"/.test(html) && !/sub:"custo de aquisição"/.test(html));
 /* ===== v577: renda passiva do relatório (carteira auditada: CDB e ETFs de renda fixa somados, DoC do exterior ~5x, dia 1º no mês errado) ===== */
 truth("v577: juro de CDB com ticker 'CDB_PRE_17.5_…' é renda fixa", R.rfProv({ ativo: "CDB_PRE_17.5_92894922000108_2024_12_18_2026_05_25" }, {}) === true);
 truth("v577: LFT/LTN/NTN-B/LCI/LCA/CRI/CRA/debênture continuam renda fixa", ["LFT 2027", "NTNB PRINCIPAL", "LCA_BANCO", "CRI123", "DEB_XPTO", "LTN-2028"].every(function (t) { return R.rfProv({ ativo: t }, {}) === true; }));
