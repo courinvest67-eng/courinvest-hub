@@ -144,11 +144,11 @@ truth("não leva txGestao nem feeFixo", doc.txGestao == null && doc.feeFixo == n
 truth("cabe com folga", js.length < 80000);
 
 /* ---------- versão e interface ---------- */
-eq("CV_VERSAO 584", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "584");
-eq("SW_VERSION 584", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "584");
-eq("familia-core 584", FC.VERSAO, "584");
-truth("?v=584 nos scripts do núcleo", (html.match(/<script src="[a-z-]+\.js\?v=584"><\/script>/g) || []).length >= 8 && !/<script src="[a-z-]+\.js\?v=583"/.test(html));
-truth("Novidades menciona v584", /v584: /.test(html));
+eq("CV_VERSAO 585", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "585");
+eq("SW_VERSION 585", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "585");
+eq("familia-core 585", FC.VERSAO, "585");
+truth("?v=585 nos scripts do núcleo", (html.match(/<script src="[a-z-]+\.js\?v=585"><\/script>/g) || []).length >= 8 && !/<script src="[a-z-]+\.js\?v=584"/.test(html));
+truth("Novidades menciona v585", /v585: /.test(html));
 truth("Novidades ainda menciona v583", /v583: /.test(html));
 
 /* Ocultar valores: esconde R$ e % que são fatia de um total; a rentabilidade da carteira (vs CDI/IPCA/Ibovespa e % no mês) permanece. */
@@ -168,7 +168,8 @@ var vivoIni = html.indexOf("function CvLinhaVivo");
 var vivoFim = html.indexOf("function CvPatrimonioVivoHub");
 var vivo = html.slice(vivoIni, vivoFim);
 truth("rótulos da carteira ao vivo sem 'D-1'", !/\bD-1\b/.test(vivo) && !/\bD–1\b/.test(vivo));
-truth("linguagem 'dia útil anterior' no lugar de D-1", /dia útil anterior/i.test(vivo) || /Dia útil anterior/.test(html));
+/* v585: "dia útil anterior" virou "Última posição" / "posição de DD/MM" (mais curto e sempre verdadeiro) */
+truth("linguagem do cliente no lugar de D-1 (Última posição / posição de)", /Última posição/.test(html) && /posição de /.test(vivo));
 
 /* um relógio só */
 truth("cabeçalho tem um 'Atualizado em'", /Atualizado em/.test(trecho));

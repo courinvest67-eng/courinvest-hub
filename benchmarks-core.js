@@ -298,7 +298,7 @@
   }
 
   return {
-    VERSAO: "584",
+    VERSAO: "585",
     INDICES: INDICES,
     ORDEM: ORDEM,
     TICKERS_NASDAQ: TICKERS_NASDAQ,
