@@ -1,0 +1,42 @@
+# v583 — atualiza as séries dos índices (Ibovespa, IFIX, S&P 500, Nasdaq-100, CDI e dólar) usadas no
+# "Benchmark da sua carteira". Só dados públicos de mercado. Grava benchmarks.json no ramo de dados
+# "dados-benchmarks" (fora do main, para não mexer na base das versões do Hub). O Hub lê
+# https://raw.githubusercontent.com/<repo>/dados-benchmarks/benchmarks.json e, se falhar, o benchmarks.json do main.
+name: Atualizar benchmarks
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"   # 19h30 em Brasília, dias úteis
+    - cron: "0 12 * * 1-5"    # 9h em Brasília (pega o CDI/PTAX do dia anterior)
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency:
+  group: benchmarks
+  cancel-in-progress: false
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Série anterior (se existir)
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/dados-benchmarks/benchmarks.json" -o "$RUNNER_TEMP/anterior.json" || cp benchmarks.json "$RUNNER_TEMP/anterior.json"
+      - name: Gerar benchmarks.json
+        run: node scripts/atualizar-benchmarks.js "$RUNNER_TEMP/benchmarks.json" "$RUNNER_TEMP/anterior.json"
+      - name: Publicar no ramo dados-benchmarks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pub" && cd "$RUNNER_TEMP/pub"
+          git init -q && git checkout -q -b dados-benchmarks
+          cp "$RUNNER_TEMP/benchmarks.json" .
+          printf '# Dados públicos de mercado para o Courinvest Hub\nGerado pelo workflow Atualizar benchmarks. Não editar à mão.\n' > README.md
+          git add benchmarks.json README.md
+          git -c user.name="courinvest-hub-bot" -c user.email="actions@users.noreply.github.com" commit -qm "benchmarks $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" dados-benchmarks
