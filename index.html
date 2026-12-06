@@ -298,6 +298,7 @@ document.addEventListener("DOMContentLoaded", function() {
 <script src="vencimentos-core.js?v=583"></script>
 <script src="saldos-core.js?v=583"></script>
 <script src="familia-core.js?v=583"></script>
+<script src="benchmarks-core.js?v=583"></script>
 <script src="envio-core.js?v=583"></script>
 <script src="relatorio-fontes-core.js?v=583"></script>
 <script type="text/babel" data-presets="react">
@@ -3229,8 +3230,103 @@ function cvExtrasPortal(c){
       extra.proventos=window.PortalCore.proventosParaPortal(cvKpisRendaPassiva(c,c._ativosImport||[]),cvItensProventosPortal(c));
     }
   }catch(e){console.warn("[Portal] proventos",e);}
+  /* v583: benchmark da carteira (adaptado ao formato da carteira) — benchmarks-core.js */
+  try{
+    if(window.BenchCore&&window.PortalCore&&window.PortalCore.rentabilidadeParaPortal){
+      var _rb=cvBenchmarkDoCliente(c);
+      if(_rb&&_rb.rentabilidade)extra.rentabilidade=_rb.rentabilidade;
+      if(_rb&&_rb.benchmark)extra.benchmark=_rb.benchmark;
+    }
+  }catch(e){console.warn("[Portal] benchmark",e);}
   return extra;
 }
+/* ════════════ v583: BENCHMARK DA CARTEIRA ════════════
+   Séries diárias (Ibovespa, IFIX, S&P 500, Nasdaq-100, CDI, dólar) em benchmarks.json: primeiro o ramo de dados
+   atualizado pelo workflow, depois o arquivo do próprio site; CDI e dólar completados ao vivo pelo Banco Central.
+   Sem as séries, o benchmark some (célula em branco) — nunca um número inventado. */
+var CV_BENCH_URLS=[
+  "https://raw.githubusercontent.com/courinvest67-eng/courinvest-hub/dados-benchmarks/benchmarks.json",
+  "benchmarks.json?v=583"
+];
+var CV_BENCH_LS="cv_bench_series_v1";
+window._cvBenchSeries=window._cvBenchSeries||null;
+function cvBenchSeries(){
+  if(window._cvBenchSeries)return window._cvBenchSeries;
+  try{var c=JSON.parse(localStorage.getItem(CV_BENCH_LS)||"null");if(c&&c.series){window._cvBenchSeries=c.series;return c.series;}}catch(e){}
+  return null;
+}
+function cvBenchUltimaData(series){
+  var m="";
+  Object.keys(series||{}).forEach(function(k){var d=series[k]&&series[k].d;if(d&&d.length&&d[d.length-1][0]>m)m=d[d.length-1][0];});
+  return m;
+}
+var _cvBenchPromessa=null;
+function cvCarregarBenchmarks(){
+  if(_cvBenchPromessa)return _cvBenchPromessa;
+  var BC=window.BenchCore;
+  if(!BC)return Promise.resolve(null);
+  var baixar=function(url){
+    return fetch(url,{cache:"no-cache"}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json();})
+      .then(function(j){if(!j||!j.series||!j.series.ibov)throw new Error("formato");return j;});
+  };
+  var dd=function(iso){return iso.slice(8,10)+"/"+iso.slice(5,7)+"/"+iso.slice(0,4);};
+  var bcb=function(serie,desde){
+    var hoje=new Date().toISOString().slice(0,10);
+    if(!desde||desde>=hoje)return Promise.resolve([]);
+    return fetch("https://api.bcb.gov.br/dados/serie/bcdata.sgs."+serie+"/dados?formato=json&dataInicial="+dd(desde)+"&dataFinal="+dd(hoje))
+      .then(function(r){return r.ok?r.json():[];}).catch(function(){return [];});
+  };
+  _cvBenchPromessa=Promise.allSettled(CV_BENCH_URLS.map(baixar)).then(function(rs){
+    var melhor=null;
+    rs.forEach(function(r){if(r.status==="fulfilled"&&(!melhor||cvBenchUltimaData(r.value.series)>cvBenchUltimaData(melhor.series)))melhor=r.value;});
+    if(!melhor)return cvBenchSeries();
+    var s=Object.assign({},melhor.series);
+    var ultCdi=s.cdi&&s.cdi.d&&s.cdi.d.length?s.cdi.d[s.cdi.d.length-1][0]:"";
+    var ultFx=s.usdbrl&&s.usdbrl.d&&s.usdbrl.d.length?s.usdbrl.d[s.usdbrl.d.length-1][0]:"";
+    return Promise.all([bcb(12,ultCdi),bcb(1,ultFx)]).then(function(b){
+      if(s.cdi&&Array.isArray(b[0])&&b[0].length)s.cdi=BC.cdiBcbParaIndice(s.cdi,b[0]);
+      if(s.usdbrl&&Array.isArray(b[1])&&b[1].length)s.usdbrl=BC.anexarPontos(s.usdbrl,BC.bcbParaPontos(b[1]));
+      window._cvBenchSeries=s;
+      try{localStorage.setItem(CV_BENCH_LS,JSON.stringify({em:Date.now(),series:s}));}catch(e){}
+      return s;
+    });
+  }).catch(function(e){console.warn("[Benchmarks]",e);return cvBenchSeries();});
+  return _cvBenchPromessa;
+}
+window.cvCarregarBenchmarks=cvCarregarBenchmarks;
+/* Data de fim dos períodos: a data final do relatório da carteira; senão "dados até"; senão hoje. */
+function cvBenchFim(c){
+  var g=c&&c._gorilaRent&&c._gorilaRent.dataFim;
+  if(typeof g==="string"&&/^\d{4}-\d{2}-\d{2}/.test(g))return g.slice(0,10);
+  try{var d=cvDadosAte(c);if(d&&d.iso&&/^\d{4}-\d{2}-\d{2}/.test(d.iso))return String(d.iso).slice(0,10);}catch(e){}
+  return new Date().toISOString().slice(0,10);
+}
+/* {rentabilidade, benchmark} do cliente: pesos pela alocação atual, índice principal e benchmark ponderado por período. */
+function cvBenchmarkDoCliente(c){
+  if(!window.BenchCore||!window.PortalCore||!c)return null;
+  var base=window.PortalCore.rentabilidadeParaPortal(c._gorilaRent);
+  return window.BenchCore.enriquecer(base,c._ativosImport||[],cvBenchSeries(),cvBenchFim(c));
+}
+window.cvBenchmarkDoCliente=cvBenchmarkDoCliente;
+/* Relatório em PDF: mesmo benchmark do painel para o período do relatório (mensal → mês, anual → 12 meses,
+   trimestral → 3 meses). CDI/Ibovespa do relatório da carteira têm prioridade (gor = {cdi, ibov} em %). */
+function cvBenchPdf(c,ativos,tipo,gor){
+  var BC=window.BenchCore;
+  if(!BC||!c)return null;
+  try{if(typeof moedaCli==="function"&&moedaCli(c)&&moedaCli(c).code&&moedaCli(c).code!=="BRL")return null;}catch(e){}
+  var chave=tipo==="mensal"?"mes":tipo==="anual"?"12m":tipo==="trimestral"?"3m":null;
+  var lista=(ativos||[]).map(function(a){return {tk:a.tk,tp:a.tp,_gClasse:a._gClasse,_gSubCl:a._gSubCl,_liquidado:a._liquidado,posR:(a.vA!=null?a.vA:a.posR)};});
+  var pc=BC.pesosDaCarteira(lista);
+  if(!pc)return null;
+  var series=cvBenchSeries(),fim=cvBenchFim(c);
+  var valores={};
+  BC.ORDEM.forEach(function(k){
+    var v=(gor&&gor[k]!=null&&isFinite(gor[k]))?+gor[k]:(chave?BC.retornoIndice(series,k,chave,fim):null);
+    if(v!=null&&isFinite(v))valores[k]=v;
+  });
+  return {chave:chave,pesos:pc.pesos,principal:BC.indicePrincipal(pc.pesos),composicao:BC.composicaoPct(pc.pesos),valores:valores,bench:chave?BC.benchmarkComposto(pc.pesos,valores):null};
+}
+window.cvBenchPdf=cvBenchPdf;
 function cvProjetarPortal(c){
   if(!window.PortalCore||!c)return null;
   /* v567: integrante de família vê o painel da FAMÍLIA (patrimônio somado), com o acesso/e-mail/controle financeiro dele */
@@ -13019,11 +13115,17 @@ function cvPortalDemoAna(){
         {nome:"Corretora Exemplo",valor:170000,pct:42.5,qtd:4}
       ]
     },
+    /* v583: índices reais até 28/11/2026 (B3, Yahoo Finance, Banco Central); carteira e IPCA de demonstração */
     rentabilidade:{periodos:[
-      {chave:"mes",rotulo:"Neste mês",carteira:1.15,cdi:0.89,ipca:0.33,ibov:1.2},
-      {chave:"ano",rotulo:"No ano",carteira:10.2,cdi:9.8,ipca:4.1},
-      {chave:"12m",rotulo:"Em 12 meses",carteira:11.8,cdi:10.7,ipca:4.6,ibov:17}
+      {chave:"mes",rotulo:"Neste mês",carteira:1.15,cdi:0.92,ipca:0.33,ibov:5.15,ifix:0.48,sp500:-1.56,nasdaq:-3.73,bench:0.5,difBench:0.65},
+      {chave:"ano",rotulo:"No ano",carteira:10.2,cdi:12.72,ipca:4.1,ibov:9.59,ifix:-2.95,sp500:7.39,nasdaq:6.63,bench:10.64,difBench:-0.44},
+      {chave:"12m",rotulo:"Em 12 meses",carteira:11.8,cdi:14.09,ipca:4.6,ibov:11,ifix:0.1,sp500:10.73,nasdaq:9.2,bench:12.46,difBench:-0.66}
     ]},
+    benchmark:{
+      composicao:[{id:"cdi",rotulo:"CDI",pct:66.2},{id:"ibov",rotulo:"Ibovespa",pct:7.5},{id:"ifix",rotulo:"IFIX",pct:3.8},{id:"sp500",rotulo:"S&P 500",pct:15},{id:"nasdaq",rotulo:"Nasdaq-100",pct:7.5}],
+      indices:["cdi","ibov","ifix","sp500","nasdaq"],
+      principal:{id:"cdi",rotulo:"CDI",texto:"Sua carteira é majoritariamente de renda fixa, por isso o CDI é a principal referência."}
+    },
     proventos:{
       recebido12m:5200,
       dy:{
@@ -13232,7 +13334,7 @@ function PainelCliente(props){
   }
   function money(v){return oculto?"R$ ••••":fm(v||0);}
   function pctFatia(v){return oculto?"••••":(v==null||v===""?"":String(v).replace(".",",")+"%");}
-  function rentPct(v){var n=+v;if(!isFinite(n))return "—";return (n>=0?"+":"")+String(Math.round(n*100)/100).replace(".",",")+"%";}
+  function rentPct(v){var n=+v;if(!isFinite(n))return "—";return (n>=0?"+":"")+(Math.round(n*100)/100).toFixed(2).replace(".",",")+"%";}
   var fundo={minHeight:"100vh",background:"#E5E7EB",color:"#111827",fontFamily:"Outfit,system-ui,sans-serif"};
   var card={background:"#fff",borderRadius:22,padding:18,boxShadow:"0 8px 24px rgba(17,24,39,.05)"};
   /* v565: patrimônio ao vivo — hook antes de qualquer return */
@@ -13366,34 +13468,63 @@ function PainelCliente(props){
           })()}
         </div>}
 
-        {doc.rentabilidade&&doc.rentabilidade.periodos&&doc.rentabilidade.periodos.length>0&&<div id="cv-painel-rentabilidade" className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}>
+        {doc.rentabilidade&&doc.rentabilidade.periodos&&doc.rentabilidade.periodos.length>0&&(function(){
+          /* v583: benchmark adaptado ao formato da carteira. Sem doc.benchmark (painel publicado antes), fica o comparativo antigo. */
+          var bm=doc.benchmark&&doc.benchmark.composicao&&doc.benchmark.composicao.length?doc.benchmark:null;
+          var ROT={cdi:"CDI",ibov:"Ibovespa",ifix:"IFIX",sp500:"S&P 500 (em R$)",nasdaq:"Nasdaq-100 (em R$)"};
+          var temDolar=bm&&bm.indices.some(function(k){return k==="sp500"||k==="nasdaq";});
+          var linhas=bm
+            ?[{k:"carteira",l:"Sua carteira",forte:true},{k:"bench",l:"Benchmark da sua carteira",forte:true,bench:true},{k:"difBench",l:"Diferença",dif:true}]
+              .concat(bm.indices.map(function(k){return {k:k,l:ROT[k]||k,principal:bm.principal&&bm.principal.id===k,sep:false};}))
+              .concat([{k:"ipca",l:"IPCA (inflação)"}])
+            :[{k:"carteira",l:"Sua carteira",forte:true},{k:"cdi",l:"CDI"},{k:"ipca",l:"IPCA"},{k:"ibov",l:"Ibovespa"}];
+          if(bm&&linhas.length>3)linhas[3].sep=true;
+          var fmtDif=function(v){var n=+v;return (n>=0?"+":"")+(Math.round(n*100)/100).toFixed(2).replace(".",",")+(largo?" p.p.":" pp");};
+          var celPad=largo?"8px 8px":"7px 4px";
+          return <div id="cv-painel-rentabilidade" className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}>
           <div style={{fontSize:16,fontWeight:800}}>Rentabilidade da carteira</div>
-          <div style={{fontSize:12,color:"#6B7280",marginTop:2,marginBottom:10}}>Comparativo com CDI, IPCA e Ibovespa. Se um índice não estiver disponível no período, a célula fica em branco.</div>
+          {!bm&&<div style={{fontSize:12,color:"#6B7280",marginTop:2,marginBottom:10}}>Comparativo com CDI, IPCA e Ibovespa. Se um índice não estiver disponível no período, a célula fica em branco.</div>}
+          {bm&&<div id="cv-painel-benchmark" style={{marginTop:10,marginBottom:12,padding:"12px 14px",borderRadius:14,background:"#F0FDFA",border:"1px solid #99F6E4"}}>
+            {bm.principal&&<div style={{display:"flex",alignItems:"baseline",gap:8,flexWrap:"wrap"}}>
+              <span style={{fontSize:12,fontWeight:700,color:"#0F766E",textTransform:"uppercase",letterSpacing:.4}}>Índice principal</span>
+              <span style={{fontSize:18,fontWeight:800,color:"#0F766E"}}>{bm.principal.rotulo}</span>
+            </div>}
+            {bm.principal&&bm.principal.texto&&<div style={{fontSize:13,color:"#134E4A",marginTop:4,lineHeight:1.45}}>{bm.principal.texto}</div>}
+            <div style={{fontSize:13,color:"#374151",marginTop:8,lineHeight:1.45}}><strong>Benchmark da sua carteira:</strong> os índices de cada classe, na proporção que cada uma tem hoje na sua carteira.</div>
+            <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:8}}>
+              {bm.composicao.map(function(x){return <span key={x.id} style={{fontSize:12,fontWeight:700,padding:"4px 10px",borderRadius:999,background:"#FFFFFF",border:"1px solid #CCFBF1",color:"#0F766E",whiteSpace:"nowrap"}}>{x.rotulo} {pctFatia(x.pct)}</span>;})}
+            </div>
+          </div>}
           <div style={{overflowX:"auto"}}>
-            <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:largo?13:12}}>
               <thead>
                 <tr>
-                  <th style={{textAlign:"left",padding:"6px 8px",color:"#6B7280",fontWeight:700,borderBottom:"1px solid #E5E7EB"}}></th>
-                  {doc.rentabilidade.periodos.map(function(pe){return <th key={pe.chave} style={{textAlign:"right",padding:"6px 8px",color:"#6B7280",fontWeight:700,borderBottom:"1px solid #E5E7EB",whiteSpace:"nowrap"}}>{pe.rotulo}</th>;})}
+                  <th style={{textAlign:"left",padding:largo?"6px 8px":"6px 4px",color:"#6B7280",fontWeight:700,borderBottom:"1px solid #E5E7EB"}}></th>
+                  {doc.rentabilidade.periodos.map(function(pe){return <th key={pe.chave} style={{textAlign:"right",padding:largo?"6px 8px":"6px 4px",color:"#6B7280",fontWeight:700,borderBottom:"1px solid #E5E7EB",whiteSpace:largo?"nowrap":"normal",verticalAlign:"bottom"}}>{pe.rotulo}</th>;})}
                 </tr>
               </thead>
               <tbody>
-                {[{k:"carteira",l:"Sua carteira"},{k:"cdi",l:"CDI"},{k:"ipca",l:"IPCA"},{k:"ibov",l:"Ibovespa"}].map(function(ln){
-                  return <tr key={ln.k}>
-                    <td style={{padding:"8px 8px",fontWeight:ln.k==="carteira"?800:600,color:"#111827",borderBottom:"1px solid #F3F4F6"}}>{ln.l}</td>
+                {linhas.map(function(ln){
+                  var bordaTopo=ln.sep?"2px solid #E5E7EB":undefined;
+                  return <tr key={ln.k} style={ln.bench?{background:"#F0FDFA"}:undefined}>
+                    <td style={{padding:celPad,fontWeight:ln.forte?800:600,color:ln.dif?"#6B7280":"#111827",borderBottom:"1px solid #F3F4F6",borderTop:bordaTopo,whiteSpace:largo?"nowrap":"normal",lineHeight:1.3}}>{ln.l}{ln.principal&&<span style={{marginLeft:largo?6:0,display:largo?"inline":"table",marginTop:largo?0:3,fontSize:10,fontWeight:800,color:"#0F766E",background:"#CCFBF1",borderRadius:999,padding:"2px 7px",verticalAlign:"middle"}}>principal</span>}</td>
                     {doc.rentabilidade.periodos.map(function(pe){
                       var v=pe[ln.k];
                       var visivel=v!=null&&isFinite(+v);
-                      return <td key={pe.chave} style={{textAlign:"right",padding:"8px 8px",fontFamily:"'JetBrains Mono',monospace",fontWeight:ln.k==="carteira"?800:600,color:visivel&&ln.k==="carteira"?(+v>=0?"#15803D":"#B91C1C"):"#111827",borderBottom:"1px solid #F3F4F6"}}>{visivel?rentPct(v):""}</td>;
+                      var cor="#111827";
+                      if(visivel&&(ln.k==="carteira"||ln.dif))cor=+v>=0?"#15803D":"#B91C1C";
+                      return <td key={pe.chave} style={{textAlign:"right",padding:celPad,fontFamily:"'JetBrains Mono',monospace",fontWeight:ln.forte?800:600,color:cor,borderBottom:"1px solid #F3F4F6",borderTop:bordaTopo,whiteSpace:"nowrap"}}>{visivel?(ln.dif?fmtDif(v):rentPct(v)):""}</td>;
                     })}
                   </tr>;
                 })}
               </tbody>
             </table>
           </div>
-        </div>}
+          {bm&&<div style={{fontSize:11,color:"#6B7280",marginTop:8,lineHeight:1.45}}>Diferença = sua carteira menos o benchmark da sua carteira, em pontos percentuais.{temDolar?" S&P 500 e Nasdaq-100 convertidos para reais pela variação do dólar, porque a sua rentabilidade é medida em reais.":""} Se um índice não estiver disponível no período, a célula fica em branco.</div>}
+        </div>;
+        })()}
 
-                {vivoPortal&&vivoPortal.cotaveis>0&&<div className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}><CvCarteiraAoVivo vivo={vivoPortal} money={money} largo={largo} oculto={oculto} pctFatia={pctFatia}/></div>}
+        {vivoPortal&&vivoPortal.cotaveis>0&&<div className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}><CvCarteiraAoVivo vivo={vivoPortal} money={money} largo={largo} oculto={oculto} pctFatia={pctFatia}/></div>}
 
         <div style={{display:"grid",gridTemplateColumns:largo?"1.15fr .85fr":"1fr",gap:12}}>
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
@@ -16740,7 +16871,23 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
          definidos no Resumo Executivo), não só do titular — mesma correção aplicada em
          todo o resto do relatório a partir daqui. */
       var maxBench=Math.max(Math.abs(_rentParaNarrativa),Math.abs(cdiPeriodo),Math.abs(ibovPeriodo),Math.abs(ipcaPeriodo),Math.abs(ifixVal||0),Math.abs(poupPeriodo||0),0.01);
-      var benchData=[
+      /* v583: benchmark da carteira (mesma lógica do Painel do Cliente): índices das classes que o cliente tem,
+         ponderados pela alocação atual; S&P 500 e Nasdaq-100 em reais. Sem dado no período, a linha some. */
+      var _bmPdf=null;
+      try{_bmPdf=cvBenchPdf(c,enr,tipo,{cdi:(typeof _bNulo!=="undefined"&&_bNulo&&_bNulo.CDI)?null:cdiPeriodo,ibov:(typeof _bNulo!=="undefined"&&_bNulo&&_bNulo.IBOVESPA)?null:ibovPeriodo});}catch(e){console.warn("[Relatório] benchmark",e);_bmPdf=null;}
+      var _escB=function(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");};
+      var _bmTem=function(k){return !!(_bmPdf&&_bmPdf.pesos[k]>0);};
+      var benchData=_bmPdf?[
+        {l:"Carteira",v:_rentParaNarrativa,c:"#D4A328",own:true},
+        {l:"Benchmark",v:_bmPdf.bench,c:"#0F766E",own:true},
+        {l:"CDI",v:_bmTem("cdi")?_bmPdf.valores.cdi:null,c:"#38BDF8"},
+        {l:"IBOVESPA",v:_bmTem("ibov")?_bmPdf.valores.ibov:null,c:"#2DD4A0"},
+        {l:"IFIX",v:_bmTem("ifix")?(_bmPdf.valores.ifix!=null?_bmPdf.valores.ifix:ifixVal):null,c:"#A78BFA"},
+        {l:"S&P 500",v:_bmTem("sp500")?_bmPdf.valores.sp500:null,c:"#60A5FA"},
+        {l:"Nasdaq-100",v:_bmTem("nasdaq")?_bmPdf.valores.nasdaq:null,c:"#F472B6"},
+        {l:"IPCA",v:(typeof _bNulo!=="undefined"&&_bNulo&&_bNulo.IPCA)?null:ipcaPeriodo,c:"#F59E0B"},
+        {l:"Poupança",v:poupPeriodo,c:"#6B7489"}
+      ].filter(function(b){return b.v!=null&&isFinite(b.v)}):[
         {l:"Carteira",v:_rentParaNarrativa,c:"#D4A328",own:true},
         {l:"CDI",v:cdiPeriodo,c:"#38BDF8"},
         {l:"IBOVESPA",v:ibovPeriodo,c:"#2DD4A0"},
@@ -16748,7 +16895,17 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         {l:"IPCA",v:ipcaPeriodo,c:"#F59E0B"},
         {l:"Poupança",v:poupPeriodo,c:"#6B7489"}
       ].filter(function(b){return b.v!=null&&isFinite(b.v)&&!(typeof _bNulo!=="undefined"&&_bNulo&&_bNulo[b.l])});
-      var BENCH_DESC={"Carteira":"Resultado real da sua carteira no período.","CDI":"Taxa básica de juros. Referência da renda fixa.","IBOVESPA":"Índice das ações da B3. Referência da renda variável.","IFIX":"Índice de FIIs da B3. Referência para imóveis via bolsa.","IPCA":"Inflação oficial (IBGE).","Poupança":"Caderneta de poupança. Referência mínima."};
+      if(_bmPdf){
+        maxBench=Math.max.apply(null,benchData.map(function(b){return Math.abs(b.v);}).concat([0.01]));
+        if(_bmPdf.principal){
+          body+='<div style="margin:0 0 10px;padding:10px 12px;border-radius:10px;background:rgba(15,118,110,0.08);border:1px solid rgba(15,118,110,0.25)">'
+            +'<div style="font-size:9px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:#0F766E">Índice principal: '+_escB(_bmPdf.principal.rotulo)+'</div>'
+            +'<div style="font-size:10px;margin-top:3px">'+_escB(_bmPdf.principal.texto)+'</div>'
+            +'<div style="font-size:9.5px;margin-top:5px;color:#6B7489"><strong>Benchmark da sua carteira:</strong> '+_bmPdf.composicao.map(function(x){return _escB(x.rotulo)+' '+String(x.pct).replace(".",",")+'%';}).join(' · ')+'</div>'
+            +'</div>';
+        }
+      }
+      var BENCH_DESC={"Benchmark":"Índices de cada classe, na proporção que cada uma tem hoje na sua carteira.","S&P 500":"500 maiores empresas dos EUA, convertido para reais pela variação do dólar.","Nasdaq-100":"100 maiores empresas da Nasdaq, com peso de tecnologia, convertido para reais pela variação do dólar.","Carteira":"Resultado real da sua carteira no período.","CDI":"Taxa básica de juros. Referência da renda fixa.","IBOVESPA":"Índice das ações da B3. Referência da renda variável.","IFIX":"Índice de FIIs da B3. Referência para imóveis via bolsa.","IPCA":"Inflação oficial (IBGE).","Poupança":"Caderneta de poupança. Referência mínima."};
       benchData.forEach(function(b){
         var w=Math.max(2,Math.abs(b.v)/maxBench*100);
         var corB=b.v>=0?b.c:"#EF6461";
@@ -16762,6 +16919,10 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
         body+='<div class="nota-inline">✅ <strong>Sua carteira superou o IPCA</strong> em '+_vsCdiParaNarrativa.toFixed(2)+' pontos percentuais. Patrimônio ganhando poder de compra acima da inflação.</div>';
       }else{
         body+='<div class="nota-inline">⚠️ <strong>Sua carteira ficou '+Math.abs(_vsCdiParaNarrativa).toFixed(2)+'pp abaixo do IPCA</strong> no período. Revisamos alocação e riscos conforme suas metas.</div>';
+      }
+      if(_bmPdf&&_bmPdf.bench!=null&&isFinite(_rentParaNarrativa)){
+        var _difBm=_rentParaNarrativa-_bmPdf.bench;
+        body+='<div class="nota-inline">'+(_difBm>=0?'✅ <strong>Sua carteira superou o benchmark da carteira</strong> em ':'📌 <strong>Sua carteira ficou abaixo do benchmark da carteira</strong> em ')+Math.abs(_difBm).toFixed(2).replace(".",",")+' pontos percentuais no período.</div>';
       }
 
       /* === FUNÇÃO HELPER: getRentAtivoPer ===
@@ -22184,9 +22345,16 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                     <div key={i} style={{paddingBottom:8,borderBottom:i<benchPeriods.length-1?"1px solid "+T.w3:"none"}}>
                       <div style={{fontSize:10,fontWeight:700,color:T.t2,marginBottom:6}}>{p.p}</div>
                       {/* v551: barras DIVERGENTES em torno do zero (proporcionais ao maior |valor| do período), rótulo de valor na ponta */}
-                      {[{l:"Carteira",v:rentP,c:T.gold},{l:labels[0],v:cdiP,c:T.cyan},{l:labels[1],v:ibovP,c:T.green},{l:labels[2],v:ipcaP,c:T.orange}].map(function(b,bi){
+                      {[{l:"Carteira",v:rentP,c:T.gold}].concat((function(){
+                        /* v583: benchmark da carteira (o mesmo do Painel do Cliente) */
+                        if(moedaCode!=="BRL"||!window.PortalCore||typeof cvBenchmarkDoCliente!=="function")return [];
+                        var k=window.PortalCore.chavePeriodoRent(p);if(!k)return [];
+                        var rb=null;try{rb=cvBenchmarkDoCliente(c);}catch(e){}
+                        var row=rb&&rb.rentabilidade&&rb.rentabilidade.periodos?rb.rentabilidade.periodos.find(function(x){return x.chave===k;}):null;
+                        return row&&row.bench!=null?[{l:"Benchmark",v:row.bench,c:"#0F766E"}]:[];
+                      })()).concat([{l:labels[0],v:cdiP,c:T.cyan},{l:labels[1],v:ibovP,c:T.green},{l:labels[2],v:ipcaP,c:T.orange}]).map(function(b,bi){
                         var ok=isFinite(b.v);
-                        var w=ok?Math.abs(b.v)/mxAbs*50:0;
+                        var w=ok?Math.min(50,Math.abs(b.v)/mxAbs*50):0;
                         var neg=ok&&b.v<0;
                         return (
                           <div key={bi} style={{display:"flex",alignItems:"center",gap:6,marginBottom:3}}>
@@ -22202,6 +22370,15 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                     </div>
                   );
                 })}
+                {moedaCli(c).code==="BRL"&&typeof cvBenchmarkDoCliente==="function"&&(function(){
+                  var rb=null;try{rb=cvBenchmarkDoCliente(c);}catch(e){}
+                  var bm=rb&&rb.benchmark;
+                  if(!bm||!bm.principal)return null;
+                  return <div id="cv-ficha-benchmark" style={{marginTop:6,padding:"8px 10px",background:"rgba(15,118,110,0.08)",border:"1px solid rgba(15,118,110,0.25)",borderRadius:6,fontSize:10,color:T.t2,lineHeight:1.45}}>
+                    <div><strong style={{color:"#0F766E"}}>Índice principal: {bm.principal.rotulo}</strong> · benchmark da carteira = {bm.composicao.map(function(x){return x.rotulo+" "+String(x.pct).replace(".",",")+"%";}).join(" · ")}</div>
+                    <div style={{color:T.t3,marginTop:2}}>Mesmo benchmark do Painel do Cliente e do relatório. S&amp;P 500 e Nasdaq-100 em reais.{window._cvBenchSeries?"":" Séries dos índices ainda carregando."}</div>
+                  </div>;
+                })()}
                 {moedaCli(c).code!=="BRL" && (
                   <div style={{marginTop:6,padding:"6px 10px",background:T.cyanD,border:"1px solid "+T.cyan+"22",borderRadius:6,fontSize:9,color:T.t3,fontStyle:"italic",lineHeight:1.4}}>
                     💡 Benchmarks europeus (€STR, EuroStoxx 50, HICP) — valores virão quando o Gorila disponibilizar dados pra carteiras EUR
@@ -46372,6 +46549,8 @@ function cvMontarPreview(){
 }
 function App({authUser,preview}){
   if(!preview&&window._fbEnsurePersistence)window._fbEnsurePersistence();
+  /* v583: séries dos índices do benchmark da carteira (só no Hub; o painel do cliente recebe os números prontos) */
+  React.useEffect(function(){try{cvCarregarBenchmarks();}catch(e){}},[]);
   /* === PWA: state pra botão Instalar App ===
      pwaInstallable: true quando o navegador suporta instalação (Chrome/Edge/Android).
      pwaInstalled: true após o usuário instalar — esconde o botão.
@@ -46653,6 +46832,12 @@ function App({authUser,preview}){
   /* v561: grava o resumo de quem tem e-mail de acesso. Falha aqui não desfaz o save do Hub. */
   var _publicarPortais=function(clientes){
     if(preview||!window._fbDB||typeof cvProjetarPortal!=="function")return;
+    /* v583: espera as séries do benchmark da carteira (no máx. 8 s) para o painel sair com os índices */
+    if(!window._cvBenchSeries&&typeof cvCarregarBenchmarks==="function"&&!(clientes&&clientes.__benchOk)){
+      var _cls=(clientes||[]).slice();_cls.__benchOk=true;
+      Promise.race([cvCarregarBenchmarks(),new Promise(function(r){setTimeout(r,8000);})]).then(function(){_publicarPortais(_cls);},function(){_publicarPortais(_cls);});
+      return;
+    }
     var col=window._fbDB.collection("portalClientes");
     (clientes||[]).forEach(function(c){
       if(!c)return;
@@ -47193,7 +47378,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"583")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v583: Painel do Cliente: “Ocultar valores” também esconde percentuais que revelam reais (alocação e progresso); a rentabilidade da carteira (% no mês e vs CDI, IPCA e Ibovespa) permanece visível. Um único “Atualizado em” no lugar de vários relógios. Sem o botão de tema do Hub e sem o jargão D-1 — passamos a “dia útil anterior”. O endereço antigo do portal redireciona para este painel, com o login por link funcionando. Novos blocos: rentabilidade vs CDI, IPCA e Ibovespa (mês, ano e 12 meses; se um índice não estiver disponível, a célula some); proventos dos últimos 12 meses com Dividend Yield do Brasil, dos EUA e consolidado (sem custo, sem Dividend on Cost, sem preço médio); próximos vencimentos de renda fixa (ativo, instituição, data e valor atual, nos próximos 12 meses); relatórios mensais em PDF já enviados, para baixar de novo, com aviso quando chega um novo. Evolução do patrimônio com pontos reais e, no celular, um menu fixo no rodapé para pular as seções. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v582: Painel do Cliente: cada caixinha agora é clicável e abre o detalhamento dos investimentos que a compõem (nome, instituição, classe, valor da caixinha e, se for parcial, % do investimento), do maior para o menor, com o total igual ao valor da caixinha. Vale para vínculo ativo a ativo e para as regras automáticas. O painel recebe só a lista calculada, nunca as regras; ela é gravada junto com o resto do painel a cada salvamento do Hub (inclui cada importação da carteira). </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v581: Caixinhas (objetivos) com regra automática. Além de vincular ativo a ativo, cada objetivo pode receber tudo o que está numa instituição (ex.: Inter) e/ou numa classe (renda fixa, renda variável, exterior…). O valor se atualiza sozinho a cada importação da carteira; o vínculo manual continua valendo e vem primeiro. Na ficha (Planejamento › Controle financeiro › Objetivos) aparece quanto do patrimônio ainda está fora das caixinhas. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"583")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v583: Painel do Cliente: “Ocultar valores” também esconde percentuais que revelam reais (alocação e progresso); a rentabilidade da carteira (% no mês e vs CDI, IPCA e Ibovespa) permanece visível. Um único “Atualizado em” no lugar de vários relógios. Sem o botão de tema do Hub e sem o jargão D-1 — passamos a “dia útil anterior”. O endereço antigo do portal redireciona para este painel, com o login por link funcionando. Novos blocos: rentabilidade vs CDI, IPCA e Ibovespa (mês, ano e 12 meses; se um índice não estiver disponível, a célula some); proventos dos últimos 12 meses com Dividend Yield do Brasil, dos EUA e consolidado (sem custo, sem Dividend on Cost, sem preço médio); próximos vencimentos de renda fixa (ativo, instituição, data e valor atual, nos próximos 12 meses); relatórios mensais em PDF já enviados, para baixar de novo, com aviso quando chega um novo. Evolução do patrimônio com pontos reais e, no celular, um menu fixo no rodapé para pular as seções. Benchmark da carteira adaptado ao formato da carteira: renda fixa e caixa → CDI, ações → Ibovespa, fundos imobiliários → IFIX, exterior → S&amp;P 500 ou Nasdaq-100 (fundos e empresas de tecnologia), em reais. O painel mostra o “Benchmark da sua carteira” (índices ponderados pela alocação atual) no mês, no ano e em 12 meses, a diferença para a carteira e o índice principal (o da maior fatia) com uma frase explicando a escolha; só aparecem os índices das classes que o cliente tem, mais o IPCA. O mesmo benchmark entra na ficha (vs Benchmarks) e no relatório em PDF. Séries diárias da B3, Yahoo Finance e Banco Central, atualizadas por um workflow do GitHub; se faltar dado, a célula fica em branco. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v582: Painel do Cliente: cada caixinha agora é clicável e abre o detalhamento dos investimentos que a compõem (nome, instituição, classe, valor da caixinha e, se for parcial, % do investimento), do maior para o menor, com o total igual ao valor da caixinha. Vale para vínculo ativo a ativo e para as regras automáticas. O painel recebe só a lista calculada, nunca as regras; ela é gravada junto com o resto do painel a cada salvamento do Hub (inclui cada importação da carteira). </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v581: Caixinhas (objetivos) com regra automática. Além de vincular ativo a ativo, cada objetivo pode receber tudo o que está numa instituição (ex.: Inter) e/ou numa classe (renda fixa, renda variável, exterior…). O valor se atualiza sozinho a cada importação da carteira; o vínculo manual continua valendo e vem primeiro. Na ficha (Planejamento › Controle financeiro › Objetivos) aparece quanto do patrimônio ainda está fora das caixinhas. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 

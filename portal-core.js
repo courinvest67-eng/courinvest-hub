@@ -1014,6 +1014,34 @@
     return periodos.length ? { periodos: periodos } : null;
   }
 
+  /* v583: benchmark adaptativo — só ids conhecidos, rótulos fixos e números; nunca regras, pesos internos ou taxas. */
+  var BENCH_IDS = { cdi: "CDI", ibov: "Ibovespa", ifix: "IFIX", sp500: "S&P 500", nasdaq: "Nasdaq-100" };
+  var RENT_CAMPOS = ["carteira", "cdi", "ipca", "ibov", "ifix", "sp500", "nasdaq", "bench", "difBench"];
+  function benchmarkParaPortal(b) {
+    if (!b || !Array.isArray(b.composicao)) return null;
+    var comp = b.composicao.filter(function (x) { return x && BENCH_IDS[x.id] && +x.pct > 0; })
+      .map(function (x) { return { id: x.id, rotulo: BENCH_IDS[x.id], pct: Math.round(+x.pct * 10) / 10 }; });
+    if (!comp.length) return null;
+    var out = { composicao: comp, indices: comp.map(function (x) { return x.id; }) };
+    var pr = b.principal;
+    if (pr && BENCH_IDS[pr.id]) {
+      var texto = redigir(pr.texto || "").slice(0, 240);
+      if (contemPalavraInterna(texto)) texto = "";
+      out.principal = { id: pr.id, rotulo: BENCH_IDS[pr.id], texto: texto };
+    }
+    return out;
+  }
+  function rentabilidadeLimpa(r) {
+    if (!r || !Array.isArray(r.periodos)) return null;
+    var periodos = r.periodos.map(function (pe) {
+      if (!pe || !ROTULO_PERIODO[pe.chave]) return null;
+      var row = { chave: pe.chave, rotulo: ROTULO_PERIODO[pe.chave] };
+      RENT_CAMPOS.forEach(function (k) { if (typeof pe[k] === "number" && isFinite(pe[k])) row[k] = round2(pe[k]); });
+      return typeof row.carteira === "number" ? row : null;
+    }).filter(Boolean);
+    return periodos.length ? { periodos: periodos } : null;
+  }
+
   function itemProventoPortal(p) {
     if (!p) return null;
     var nome = redigir(p.nome || p.ativo || p.ticker || "Provento").slice(0, 80) || "Provento";
@@ -1136,8 +1164,10 @@
       objetivos: avaliarObjetivos(c).map(objetivoParaPortal),
       formulaAporteObjetivo: "aporte mensal sem rendimento = (valor-alvo − valor atual) ÷ meses restantes"
     };
-    var rentab = extra.rentabilidade || rentabilidadeParaPortal(extra.gorilaRent || c._gorilaRent);
+    var rentab = extra.rentabilidade ? rentabilidadeLimpa(extra.rentabilidade) : rentabilidadeParaPortal(extra.gorilaRent || c._gorilaRent);
     if (rentab && rentab.periodos && rentab.periodos.length) doc.rentabilidade = rentab;
+    var bench = benchmarkParaPortal(extra.benchmark);
+    if (bench) doc.benchmark = bench;
     var prov = extra.proventos || null;
     if (prov && !prov.dy && extra.kpisRendaPassiva) prov = proventosParaPortal(extra.kpisRendaPassiva, extra.itensProventos);
     if (prov && (prov.recebido12m > 0 || (prov.itens && prov.itens.length) || (prov.dy && (prov.dy.brasil.base > 0 || prov.dy.eua.base > 0)))) doc.proventos = prov;
@@ -1207,6 +1237,8 @@
     contemPalavraInterna: contemPalavraInterna,
     chavePeriodoRent: chavePeriodoRent,
     rentabilidadeParaPortal: rentabilidadeParaPortal,
+    benchmarkParaPortal: benchmarkParaPortal,
+    rentabilidadeLimpa: rentabilidadeLimpa,
     proventosParaPortal: proventosParaPortal,
     vencimentosParaPortal: vencimentosParaPortal,
     evolucaoParaPortal: evolucaoParaPortal,
