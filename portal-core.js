@@ -1,4 +1,5 @@
 /* Courinvest Hub v563 — controle financeiro (Meuvista) e projeção do Painel do Cliente.
+   v582: o Painel do Cliente recebe o detalhamento de cada caixinha (investimentos que a compõem), nunca as regras.
    v581: objetivo (caixinha) com regras automáticas — por instituição e/ou por classe — além do vínculo ativo a ativo.
    v563: subcategorias por orçamento (orçado × realizado, estouro) e patrimônio por instituição.
    Sem DOM, sem Firebase e sem rede. Não guarda descrição de lançamento. */
@@ -826,6 +827,8 @@
       atual = round2(atual + parte);
       vinculos.push({
         nome: (redigir(a ? (a.nm || a.nome || a.tk) : l.nome).slice(0, 80) || "Ativo"),
+        inst: a ? nomeInstituicao(a) : "",
+        classe: a ? classeDoAtivo(a) : "",
         pct: l.pct,
         valor: parte,
         ausente: !a
@@ -843,6 +846,8 @@
         valorRegras = round2(valorRegras + parte);
         vinculos.push({
           nome: (redigir(p.ativo.nm || p.ativo.nome || p.ativo.tk).slice(0, 80) || "Ativo"),
+          inst: nomeInstituicao(p.ativo),
+          classe: classeDoAtivo(p.ativo),
           pct: p.pct,
           valor: parte,
           ausente: false,
@@ -874,6 +879,7 @@
       aporteComTaxa: aporteComTaxa(falta, atual, alvo, meses, taxa),
       taxaMensal: taxa > 0 ? round2(taxa) : null,
       vinculos: vinculos,
+      manual: obj.modo === "manual",
       valorRegras: valorRegras,
       reserva: fold(obj.nome || "").indexOf("reserva de emerg") >= 0
     };
@@ -934,6 +940,40 @@
       .sort(function (a, b) { return a.prioridade - b.prioridade || a.nome.localeCompare(b.nome, "pt-BR"); });
   }
 
+  /* v582: o que o Painel do Cliente recebe de cada caixinha. Só a lista já calculada (investimento, instituição,
+     classe, valor, % do investimento), do maior para o menor. Nunca as regras, nem vínculos internos.
+     A soma da lista é o valor da caixinha. O mesmo investimento por vínculo e por regra vira uma linha só. */
+  var MAX_DETALHE = 150;
+  function detalheDoObjetivo(g) {
+    var mapa = {};
+    var ordem = [];
+    ((g && g.vinculos) || []).forEach(function (v) {
+      if (!v || v.ausente || !(v.valor > 0)) return;
+      var k = fold(v.nome) + "|" + fold(v.inst) + "|" + fold(v.classe);
+      if (!mapa[k]) { mapa[k] = { nome: v.nome, inst: v.inst || "", classe: v.classe || "", valor: 0, pct: 0 }; ordem.push(k); }
+      mapa[k].valor = round2(mapa[k].valor + v.valor);
+      mapa[k].pct = round2(Math.min(100, mapa[k].pct + (+v.pct || 0)));
+    });
+    var lista = ordem.map(function (k) { return mapa[k]; }).sort(function (a, b) { return b.valor - a.valor || String(a.nome).localeCompare(String(b.nome), "pt-BR"); });
+    if (lista.length > MAX_DETALHE) {
+      var resto = lista.slice(MAX_DETALHE - 1);
+      var soma = resto.reduce(function (t, x) { return round2(t + x.valor); }, 0);
+      lista = lista.slice(0, MAX_DETALHE - 1).concat([{ nome: "Outros " + resto.length + " investimentos", inst: "", classe: "", valor: soma, pct: 100 }]);
+    }
+    return lista;
+  }
+
+  function objetivoParaPortal(g) {
+    var o = {};
+    Object.keys(g || {}).forEach(function (k) {
+      if (k === "vinculos" || k === "valorRegras" || k === "manual") return;
+      o[k] = g[k];
+    });
+    o.detalhe = g && g.manual ? [] : detalheDoObjetivo(g);
+    o.valorManual = !!(g && g.manual);
+    return o;
+  }
+
   function projetarPortal(cliente, extra) {
     extra = extra || {};
     var c = cliente || {};
@@ -965,7 +1005,7 @@
       reservaMinima: round2(Math.max(0, +cf.reservaMinima || 0)),
       taxaMensalEstimada: round2(Math.max(0, +cf.taxaMensalEstimada || 0)),
       meses: meses,
-      objetivos: avaliarObjetivos(c),
+      objetivos: avaliarObjetivos(c).map(objetivoParaPortal),
       formulaAporteObjetivo: "aporte mensal sem rendimento = (valor-alvo − valor atual) ÷ meses restantes"
     };
   }
@@ -1008,6 +1048,8 @@
     linksDoObjetivo: linksDoObjetivo,
     avaliarObjetivo: avaliarObjetivo,
     avaliarObjetivos: avaliarObjetivos,
+    detalheDoObjetivo: detalheDoObjetivo,
+    objetivoParaPortal: objetivoParaPortal,
     pctComprometido: pctComprometido,
     CLASSES_REGRA: CLASSES_REGRA,
     macroDoAtivo: macroDoAtivo,
