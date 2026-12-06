@@ -133,10 +133,10 @@ html[data-theme="light"] table th{color:var(--t2)}
 @media print{.cv-theme-toggle{display:none!important}}
 /* v561: o Painel do Cliente não mostra o botão de tema do Hub */
 html.cv-painel-cliente .cv-theme-toggle,body.cv-painel-cliente .cv-theme-toggle{display:none!important}
-@media(max-width:859px){#cv-portal{padding-bottom:84px} .cv-portal-nav{display:flex} }
 .cv-portal-nav{display:none;position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fff;border-top:1px solid #E5E7EB;padding:6px 4px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;gap:2px}
 .cv-portal-nav button{flex:1;border:none;background:transparent;color:#6B7280;font:inherit;font-size:10px;font-weight:700;padding:6px 2px;cursor:pointer;border-radius:10px}
 .cv-portal-nav button.on{color:#0F766E;background:#F0FDFA}
+@media(max-width:859px){#cv-portal{padding-bottom:84px} .cv-portal-nav{display:flex}}
 @keyframes cvSubir{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .cv-sobe{animation:cvSubir .5s ease both}
 @keyframes cvFolhaSobe{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
