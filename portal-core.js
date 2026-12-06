@@ -1,4 +1,5 @@
 /* Courinvest Hub v563 — controle financeiro (Meuvista) e projeção do Painel do Cliente.
+   v581: objetivo (caixinha) com regras automáticas — por instituição e/ou por classe — além do vínculo ativo a ativo.
    v563: subcategorias por orçamento (orçado × realizado, estouro) e patrimônio por instituição.
    Sem DOM, sem Firebase e sem rede. Não guarda descrição de lançamento. */
 (function (root, factory) {
@@ -622,6 +623,170 @@
     return null;
   }
 
+
+  /* ===== v581: regras automáticas das caixinhas =====
+     Um objetivo pode receber, sem vínculo ativo a ativo, tudo o que está numa instituição e/ou numa classe:
+       obj.regras = [ {tipo:"instituicao", valor:"Inter", exceto:["rv","ext"]}, {tipo:"classe", valor:"rv"} ]
+     Vale o OU entre as regras do mesmo objetivo. "exceto" (só na regra de instituição) tira classes dessa regra.
+     A instituição é a mesma que o cliente vê em "Onde está investido" (posição no exterior fica como "Inter · exterior",
+     outra instituição). Classe: rf, rv, ext, prev, caixa, cripto, outros (mesma divisão da alocação do painel).
+     Como o valor é recalculado a cada leitura, cada importação nova do Gorila atualiza as caixinhas sozinha.
+     Prioridade: o vínculo ativo a ativo (percentual) vale primeiro; o que sobra de cada ativo vai para as regras,
+     na ordem de prioridade dos objetivos (1 antes de 2). Um ativo nunca passa de 100% somado. */
+  var CLASSES_REGRA = [
+    { k: "rf", l: "Renda fixa" }, { k: "rv", l: "Renda variável" }, { k: "ext", l: "Exterior" },
+    { k: "prev", l: "Previdência" }, { k: "caixa", l: "Caixa" }, { k: "cripto", l: "Cripto" }, { k: "outros", l: "Outros" }
+  ];
+  function classeValida(k) {
+    for (var i = 0; i < CLASSES_REGRA.length; i++) if (CLASSES_REGRA[i].k === k) return true;
+    return false;
+  }
+  function rotuloClasseRegra(k) {
+    for (var i = 0; i < CLASSES_REGRA.length; i++) if (CLASSES_REGRA[i].k === k) return CLASSES_REGRA[i].l;
+    return k;
+  }
+
+  /* classe do ativo para as regras: a mesma da alocação do painel (tipo do ativo); posição marcada como exterior
+     no Gorila conta como Exterior; sem tipo conhecido, usa a classe que veio do Gorila. */
+  function macroDoAtivo(a) {
+    if (!a) return "outros";
+    var m = TP_MACRO[a.tp];
+    var cl = fold(a._gClasse || "");
+    if (!m) {
+      if (/exterior|internacional/.test(cl)) m = "ext";
+      else if (/renda variavel/.test(cl)) m = "rv";
+      else if (/renda fixa/.test(cl)) m = "rf";
+      else if (/previd/.test(cl)) m = "prev";
+      else if (/caixa/.test(cl)) m = "caixa";
+      else if (/cripto/.test(cl)) m = "cripto";
+      else m = "outros";
+    } else if (m !== "ext" && /exterior/.test(cl)) m = "ext";
+    return m;
+  }
+
+  function instCanon(s) {
+    return fold(s).replace(/^banco\s+/, "").replace(/\s+(brasil|s\.?\s?a\.?)$/, "").trim();
+  }
+
+  function regrasDoObjetivo(obj) {
+    var lista = obj && Array.isArray(obj.regras) ? obj.regras : [];
+    return lista.map(function (r) {
+      if (!r) return null;
+      var tipo = fold(r.tipo);
+      if (tipo === "classe") {
+        var k = fold(r.valor);
+        return classeValida(k) ? { tipo: "classe", valor: k } : null;
+      }
+      if (tipo === "instituicao") {
+        var v = String(r.valor || "").trim();
+        if (!v) return null;
+        var ex = (Array.isArray(r.exceto) ? r.exceto : []).map(fold).filter(classeValida);
+        return { tipo: "instituicao", valor: v, exceto: ex };
+      }
+      return null;
+    }).filter(Boolean);
+  }
+
+  function regraCasa(r, a) {
+    if (!r || !a) return false;
+    var m = macroDoAtivo(a);
+    if (r.tipo === "classe") return m === r.valor;
+    if (r.tipo === "instituicao") {
+      if (instCanon(nomeInstituicao(a)) !== instCanon(r.valor)) return false;
+      return (r.exceto || []).indexOf(m) < 0;
+    }
+    return false;
+  }
+
+  function rotuloRegra(r) {
+    if (!r) return "";
+    if (r.tipo === "classe") return "Classe: " + rotuloClasseRegra(r.valor);
+    var ex = (r.exceto || []).map(rotuloClasseRegra);
+    return "Instituição: " + r.valor + (ex.length ? " (exceto " + ex.join(" e ").toLowerCase() + ")" : "");
+  }
+
+  function ativoElegivel(a) {
+    if (!a || a._liquidado) return false;
+    if (/^portfolio total$/.test(fold(a.tk || ""))) return false;
+    return valorPosicao(a) > 0;
+  }
+
+  /* carteira do cadastro dono do objetivo (família/casal montados): objetivo com _escopoCarteira só pega ativos dele */
+  function noEscopo(obj, a) {
+    var e = obj && obj._escopoCarteira;
+    if (!e) return true;
+    var id = String((a && a._carteiraId) || "");
+    if (!id) return true;
+    e = String(e);
+    return id === e || id.indexOf(e + "#") === 0;
+  }
+
+  function indiceDoAtivo(ativos, link) {
+    var a = acharAtivo(ativos, link);
+    return a ? (ativos || []).indexOf(a) : -1;
+  }
+
+  /* Reparte os ativos entre os objetivos com regra. Devolve, por objetivo (mesma ordem da lista), as partes
+     [{ativo, pct}] e, por ativo, quanto dele (%) já está em alguma caixinha. */
+  function distribuirRegras(objetivos, ativos) {
+    var objs = objetivos || [];
+    var lista = ativos || [];
+    var comprometido = lista.map(function () { return 0; });
+    objs.forEach(function (o) {
+      if (!o || o.modo === "manual") return;
+      linksDoObjetivo(o).forEach(function (l) {
+        var i = indiceDoAtivo(lista, l);
+        if (i >= 0) comprometido[i] = round2(Math.min(100, comprometido[i] + l.pct));
+      });
+    });
+    var porIndice = objs.map(function () { return []; });
+    var ordem = [];
+    objs.forEach(function (o, i) {
+      if (o && o.modo !== "manual" && regrasDoObjetivo(o).length) ordem.push({ o: o, i: i });
+    });
+    ordem.sort(function (x, y) {
+      return ((+x.o.prioridade > 0 ? +x.o.prioridade : 99) - (+y.o.prioridade > 0 ? +y.o.prioridade : 99)) || (x.i - y.i);
+    });
+    ordem.forEach(function (x) {
+      var regras = regrasDoObjetivo(x.o);
+      lista.forEach(function (a, k) {
+        if (!ativoElegivel(a) || !noEscopo(x.o, a)) return;
+        if (!regras.some(function (r) { return regraCasa(r, a); })) return;
+        var livre = round2(Math.max(0, 100 - comprometido[k]));
+        if (livre <= 0) return;
+        comprometido[k] = round2(comprometido[k] + livre);
+        porIndice[x.i].push({ ativo: a, pct: livre });
+      });
+    });
+    return { porIndice: porIndice, comprometido: comprometido };
+  }
+
+  /* Dinheiro que não está em nenhuma caixinha (nem por vínculo, nem por regra). Continua no patrimônio total. */
+  function foraDasCaixinhas(objetivos, ativos) {
+    var lista = ativos || [];
+    var d = distribuirRegras(objetivos, lista);
+    var total = 0;
+    var porClasse = {};
+    var itens = [];
+    lista.forEach(function (a, i) {
+      if (!ativoElegivel(a)) return;
+      var livre = round2(Math.max(0, 100 - d.comprometido[i]));
+      if (livre <= 0) return;
+      var v = round2(valorPosicao(a) * livre / 100);
+      if (!(v > 0)) return;
+      var k = macroDoAtivo(a);
+      total = round2(total + v);
+      porClasse[k] = round2((porClasse[k] || 0) + v);
+      itens.push({ nome: (redigir(a.nm || a.nome || a.tk || "Ativo").slice(0, 80) || "Ativo"), classe: rotuloClasseRegra(k), inst: nomeInstituicao(a), valor: v });
+    });
+    itens.sort(function (x, y) { return y.valor - x.valor; });
+    return {
+      total: total,
+      porClasse: CLASSES_REGRA.filter(function (c) { return porClasse[c.k] > 0; }).map(function (c) { return { k: c.k, nome: c.l, valor: porClasse[c.k] }; }),
+      itens: itens
+    };
+  }
+
   function mesesDoObjetivo(obj, hoje) {
     if (!obj || obj.semPrazo) return null;
     if (!(obj.dataAlvo) && !(+obj.prazoMeses > 0)) return null;
@@ -666,6 +831,25 @@
         ausente: !a
       });
     });
+    var valorRegras = 0;
+    if (obj.modo !== "manual" && regrasDoObjetivo(obj).length) {
+      var ctx = opts.objetivos && opts.objetivos.length ? opts.objetivos : [obj];
+      var pos = ctx.indexOf(obj);
+      if (pos < 0 && obj.id) for (var q = 0; q < ctx.length; q++) if (ctx[q] && ctx[q].id === obj.id) { pos = q; break; }
+      if (pos < 0) { ctx = ctx.concat([obj]); pos = ctx.length - 1; }
+      (distribuirRegras(ctx, ativos).porIndice[pos] || []).forEach(function (p) {
+        var parte = round2(valorPosicao(p.ativo) * p.pct / 100);
+        atual = round2(atual + parte);
+        valorRegras = round2(valorRegras + parte);
+        vinculos.push({
+          nome: (redigir(p.ativo.nm || p.ativo.nome || p.ativo.tk).slice(0, 80) || "Ativo"),
+          pct: p.pct,
+          valor: parte,
+          ausente: false,
+          regra: true
+        });
+      });
+    }
     var alvo = round2(+obj.alvo || 0);
     var falta = round2(Math.max(0, alvo - atual));
     var progresso = alvo > 0 ? Math.round(Math.min(100, atual / alvo * 100) * 10) / 10 : 0;
@@ -690,6 +874,7 @@
       aporteComTaxa: aporteComTaxa(falta, atual, alvo, meses, taxa),
       taxaMensal: taxa > 0 ? round2(taxa) : null,
       vinculos: vinculos,
+      valorRegras: valorRegras,
       reserva: fold(obj.nome || "").indexOf("reserva de emerg") >= 0
     };
   }
@@ -745,7 +930,7 @@
     var c = cliente || {};
     var taxa = opts.taxaMensal != null ? opts.taxaMensal : ((c.controleFinanceiro && c.controleFinanceiro.taxaMensalEstimada) || 0);
     var ativos = opts.ativos || c._ativosImport || [];
-    return (c.objetivos || []).map(function (o) { return avaliarObjetivo(o, ativos, { taxaMensal: taxa, hoje: opts.hoje }); })
+    return (c.objetivos || []).map(function (o) { return avaliarObjetivo(o, ativos, { taxaMensal: taxa, hoje: opts.hoje, objetivos: c.objetivos }); })
       .sort(function (a, b) { return a.prioridade - b.prioridade || a.nome.localeCompare(b.nome, "pt-BR"); });
   }
 
@@ -824,6 +1009,13 @@
     avaliarObjetivo: avaliarObjetivo,
     avaliarObjetivos: avaliarObjetivos,
     pctComprometido: pctComprometido,
+    CLASSES_REGRA: CLASSES_REGRA,
+    macroDoAtivo: macroDoAtivo,
+    regrasDoObjetivo: regrasDoObjetivo,
+    regraCasa: regraCasa,
+    rotuloRegra: rotuloRegra,
+    distribuirRegras: distribuirRegras,
+    foraDasCaixinhas: foraDasCaixinhas,
     mediaDespesas: mediaDespesas,
     sugerirAlvoReserva: sugerirAlvoReserva,
     dividirAporte: dividirAporte,

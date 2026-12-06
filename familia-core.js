@@ -266,14 +266,16 @@
      É o mesmo formato para a família (Grupo Familiar) e para o casal num cadastro só (titular + cônjuge). */
   function montarVirtual(ms, P, nome, extra) {
     var ativos = [], prov = [], movs = [], objs = [], sv = [], unid = [];
-    var tagar = function (arr, quem) { return (arr || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; o._titular = quem; return o; }); };
+    var tagar = function (arr, quem, cid) { return (arr || []).map(function (a) { var o = {}; for (var k in a) o[k] = a[k]; o._titular = quem; if (cid) o._carteiraId = cid; return o; }); };
     ms.forEach(function (m) {
       carteiras(m).forEach(function (u) {
         var cc = conciliarAtivos(u.ativos, u.pat);
         u.ajusteAtivos = cc.ajustado ? cc.diferenca : 0;
-        unid.push(u); ativos = ativos.concat(tagar(cc.ativos, u.nome));
+        unid.push(u); ativos = ativos.concat(tagar(cc.ativos, u.nome, u.id));
       });
-      prov = prov.concat(m.proventos || []); movs = movs.concat(m.movimentacoes || []); objs = objs.concat(m.objetivos || []);
+      prov = prov.concat(m.proventos || []); movs = movs.concat(m.movimentacoes || []);
+      /* v581: objetivo com regra automática (instituição/classe) só pega os ativos do cadastro dono dele */
+      objs = objs.concat((m.objetivos || []).map(function (o) { if (!o || !Array.isArray(o.regras) || !o.regras.length) return o; var c = {}; for (var k in o) c[k] = o[k]; c._escopoCarteira = m.id; return c; }));
       (m.sv || []).forEach(function (x) { if (sv.indexOf(x) < 0) sv.push(x); });
     });
     var tot = unid.reduce(function (s, u) { return s + (u.pat || 0); }, 0);
@@ -525,5 +527,5 @@
     return out;
   }
 
-  return { VERSAO: "580", ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, elegivelComeCotas: elegivelComeCotas, avisoComeCotas: avisoComeCotas, COME_COTAS_PCT_MIN: COME_COTAS_PCT_MIN, ptBrNumerosHtml: ptBrNumerosHtml, atribuicaoContribuicoes: atribuicaoContribuicoes, normalizarEmails: normalizarEmails, emailsRelatorio: emailsRelatorio, mesclarRent: mesclarRent, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
+  return { VERSAO: "581", ativoCli: ativoCli, membrosAtivos: membrosAtivos, ehFamilia: ehFamilia, temGP: temGP, patMembro: patMembro, principal: principal, ratear: ratear, combinarGorilaRent: combinarGorilaRent, conciliarAtivos: conciliarAtivos, ganhoDe: ganhoDe, rentMesDe: rentMesDe, montarClienteFamilia: montarClienteFamilia, montarClienteCasal: montarClienteCasal, carteiras: carteiras, colapsarParaRelatorio: colapsarParaRelatorio, somarAtivosIguais: somarAtivosIguais, elegivelComeCotas: elegivelComeCotas, avisoComeCotas: avisoComeCotas, COME_COTAS_PCT_MIN: COME_COTAS_PCT_MIN, ptBrNumerosHtml: ptBrNumerosHtml, atribuicaoContribuicoes: atribuicaoContribuicoes, normalizarEmails: normalizarEmails, emailsRelatorio: emailsRelatorio, mesclarRent: mesclarRent, chave: chave, contarClientes: contarClientes, membros: membros, nomeFamilia: nomeFamilia, agruparLinhas: agruparLinhas, dadosFamilia: dadosFamilia, rendFamilia: rendFamilia, primeiroNome: primeiroNome, casarTitulares: casarTitulares };
 });
