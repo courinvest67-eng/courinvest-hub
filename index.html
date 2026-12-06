@@ -133,8 +133,17 @@ html[data-theme="light"] table th{color:var(--t2)}
 @media print{.cv-theme-toggle{display:none!important}}
 /* v561: o Painel do Cliente não mostra o botão de tema do Hub */
 html.cv-painel-cliente .cv-theme-toggle,body.cv-painel-cliente .cv-theme-toggle{display:none!important}
-.cv-portal-nav{display:none;position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fff;border-top:1px solid #E5E7EB;padding:6px 4px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;gap:2px}
-.cv-portal-nav button{flex:1;border:none;background:transparent;color:#6B7280;font:inherit;font-size:10px;font-weight:700;padding:6px 2px;cursor:pointer;border-radius:10px}
+/* v585: com o painel (ou a pré-visualização) na tela, o botão de tema do Hub some — nunca fica por cima do menu do painel */
+body:has(#cv-portal) .cv-theme-toggle,body:has(#cv-previa-painel) .cv-theme-toggle{display:none!important}
+/* v585: menu do painel no celular rola na horizontal (nomes inteiros, sem "Inic"/"Rela"), com esmaecido na borda que ainda tem itens */
+.cv-portal-nav{display:none;position:fixed;left:0;right:0;bottom:0;z-index:50;background:#fff;border-top:1px solid #E5E7EB;padding:0 0 env(safe-area-inset-bottom)}
+.cv-portal-nav-rolo{display:flex;flex:1;min-width:0;justify-content:flex-start;gap:4px;margin:0;padding:6px 10px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;scroll-padding:0 36px}
+.cv-portal-nav-rolo::-webkit-scrollbar{display:none}
+.cv-portal-nav::before,.cv-portal-nav::after{content:"";position:absolute;top:0;bottom:env(safe-area-inset-bottom);width:40px;pointer-events:none;opacity:0;transition:opacity .2s;z-index:1}
+.cv-portal-nav::before{left:0;background:linear-gradient(to right,#fff 25%,rgba(255,255,255,0))}
+.cv-portal-nav::after{right:0;background:linear-gradient(to left,#fff 25%,rgba(255,255,255,0))}
+.cv-portal-nav.cv-nav-esq::before,.cv-portal-nav.cv-nav-dir::after{opacity:1}
+.cv-portal-nav button{flex:0 0 auto;border:none;background:transparent;color:#6B7280;font:inherit;font-size:12px;font-weight:700;padding:9px 12px;cursor:pointer;border-radius:999px;white-space:nowrap}
 .cv-portal-nav button.on{color:#0F766E;background:#F0FDFA}
 @media(max-width:859px){#cv-portal{padding-bottom:84px} .cv-portal-nav{display:flex}}
 @keyframes cvSubir{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
@@ -291,16 +300,17 @@ document.addEventListener("DOMContentLoaded", function() {
   }, 4000);
 });
 </script>
-<script>var CV_VERSAO="584";</script>
-<script src="couri-core.js?v=584"></script>
-<script src="portal-core.js?v=584"></script>
-<script src="cotacoes-core.js?v=584"></script>
-<script src="vencimentos-core.js?v=584"></script>
-<script src="saldos-core.js?v=584"></script>
-<script src="familia-core.js?v=584"></script>
-<script src="benchmarks-core.js?v=584"></script>
-<script src="envio-core.js?v=584"></script>
-<script src="relatorio-fontes-core.js?v=584"></script>
+<script>var CV_VERSAO="585";</script>
+<script src="couri-core.js?v=585"></script>
+<script src="portal-core.js?v=585"></script>
+<script src="cotacoes-core.js?v=585"></script>
+<script src="vencimentos-core.js?v=585"></script>
+<script src="saldos-core.js?v=585"></script>
+<script src="familia-core.js?v=585"></script>
+<script src="benchmarks-core.js?v=585"></script>
+<script src="envio-core.js?v=585"></script>
+<script src="relatorio-fontes-core.js?v=585"></script>
+<script src="evolucao-core.js?v=585"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -2274,6 +2284,46 @@ const cvProvNuvRestaurar=function(clientes,lerDoc,locais){
   }));
 };
 /* ===== v578 PROVENTOS NUVEM END ===== */
+/* ===== v585 EVOLUÇÃO NUVEM =====
+   O histórico do patrimônio do Gorila (c._evolGorila: diário dos últimos ~13 meses + um ponto por mês antes) tem centenas de
+   pontos por cliente. Para não pesar o documento principal (teto de 1 MiB com todos os clientes), cada cliente com histórico
+   ganha o documento workspaces/evol_<id>; o principal guarda só a marca c._evolNuv={at,n}. Se a leitura falhar, o cliente fica
+   marcado como pendente e o salvamento seguinte não grava nada por cima do que está na nuvem. */
+const cvEvolNuvId=function(cid){return "evol_"+String(cid).replace(/[^A-Za-z0-9_-]/g,"_")};
+const cvEvolNuvPlano=function(clientes){
+  var docs={};
+  var cl=(clientes||[]).map(function(c){
+    if(!c)return c;
+    if(c._evolNuvPendente){var cp0=Object.assign({},c);delete cp0._evolNuvPendente;delete cp0._evolGorila;return cp0;}
+    var e=c._evolGorila;
+    /* sem histórico na memória: fica como está — a marca _evolNuv (se houver) nunca some sozinha, assim uma leitura que
+       não restaurou o histórico não apaga a ligação com o documento da nuvem */
+    if(!e||!e.p||!Object.keys(e.p).length){
+      if(!("_evolGorila" in c))return c;
+      var cp1=Object.assign({},c);delete cp1._evolGorila;return cp1;
+    }
+    docs[cvEvolNuvId(c.id)]={cid:c.id,e:e};
+    var n=0;Object.keys(e.p).forEach(function(k){n+=((e.p[k]&&e.p[k].d)||[]).length});
+    var cp=Object.assign({},c,{_evolNuv:{at:String(e.at||""),n:n}});delete cp._evolGorila;return cp;
+  });
+  return {cl:cl,docs:docs};
+};
+const cvEvolNuvRestaurar=function(clientes,lerDoc,locais){
+  var loc={};(locais||[]).forEach(function(c){if(c&&c.id)loc[c.id]=c});
+  return Promise.all((clientes||[]).map(function(c){
+    var m=c&&c._evolNuv;
+    if(!m)return c;
+    var l=loc[c.id];
+    if(l&&l._evolGorila&&String(l._evolGorila.at||"")===String(m.at||"")&&!l._evolNuvPendente)return Object.assign({},c,{_evolGorila:l._evolGorila});
+    return Promise.resolve().then(function(){return lerDoc(cvEvolNuvId(c.id))}).then(function(d){
+      if(!d||!d.e||!d.e.p)throw new Error("evolução em nuvem ausente");
+      return Object.assign({},c,{_evolGorila:d.e});
+    }).catch(function(){
+      return (l&&l._evolGorila)?Object.assign({},c,{_evolGorila:l._evolGorila}):Object.assign({},c,{_evolNuvPendente:true});
+    });
+  }));
+};
+/* ===== v585 EVOLUÇÃO NUVEM END ===== */
 /* v578: o extrato da Vest (c._vestRent) é de UM mês. Se o último extrato de posições é de outro mês, a rentabilidade em dólar, o
    efeito cambial e a data do câmbio do relatório não podem sair do extrato antigo (saía +0,85% / câmbio de setembro em novembro). */
 const cvVestDoMes=function(c){
@@ -2359,7 +2409,9 @@ const cvMesclarProventosGorila=function(atuais,eventos){
   return {lista:mantidos.concat(novos),gorila:novos.length,antigosGorila:antigosGorila,manuaisMantidos:mantidos.length,manuaisDuplicados:duplicados.length};
 };
 const cvHojeISO=function(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
-const cvEhArquivoProventos=function(f){var n=String((f&&f.name)||f||"");return /^proventos_/i.test(n.split(/[\\/]/).pop())||/\.json$/i.test(n)};
+const cvEhArquivoProventos=function(f){var n=String((f&&f.name)||f||"");if(cvEhArquivoEvolucao(n))return false;return /^proventos_/i.test(n.split(/[\\/]/).pop())||/\.json$/i.test(n)};
+/* v585: evolucao_<Portfólio>_<datas>.json — histórico do patrimônio que o robô baixa do Gorila junto do XLSX */
+const cvEhArquivoEvolucao=function(f){var n=String((f&&f.name)||f||"").split(/[\\/]/).pop();return /^evolucao_.*\.json$/i.test(n)};
 /* nome do portfólio a partir do nome do arquivo: proventos_Arthur-Werneck_01-11-2026_30-11-2026.json → "Arthur Werneck" */
 const cvNomeDoArquivoProventos=function(n){var m=String(n||"").split(/[\\/]/).pop().match(/^proventos_(.+?)(?:_\d{2}-\d{2}-\d{4}.*)?\.(json|txt)$/i);return m?m[1].replace(/-/g," ").trim():""};
 const cvLerArquivoTexto=function(f){return new Promise(function(ok){var r=new FileReader();r.onload=function(){ok(String(r.result||""))};r.onerror=function(){ok("")};r.readAsText(f,"utf-8")})};
@@ -3246,7 +3298,7 @@ function cvExtrasPortal(c){
    Sem as séries, o benchmark some (célula em branco) — nunca um número inventado. */
 var CV_BENCH_URLS=[
   "https://raw.githubusercontent.com/courinvest67-eng/courinvest-hub/dados-benchmarks/benchmarks.json",
-  "benchmarks.json?v=584"
+  "benchmarks.json?v=585"
 ];
 var CV_BENCH_LS="cv_bench_series_v1";
 window._cvBenchSeries=window._cvBenchSeries||null;
@@ -3335,13 +3387,33 @@ function cvProjetarPortal(c){
     var _famInfo=_fam._familia;
     c=Object.assign({},_fam,{id:c.id,emailAcesso:c.emailAcesso,acessoClienteAtivo:c.acessoClienteAtivo,emailAcessoAnterior:c.emailAcessoAnterior,controleFinanceiro:c.controleFinanceiro});
     var _docF=window.PortalCore.projetarPortal(c,cvExtrasPortal(c));
+    /* v585: família — soma do histórico de todos os integrantes (se algum não tem histórico, não há gráfico) */
+    if(_docF){try{delete _docF.evolucaoSerie;var _evF=cvEvolucaoFamiliaPortal(_famInfo);if(_evF)_docF.evolucaoSerie=_evF;}catch(e){console.warn("[Portal] evolução família",e);}}
     if(_docF)_docF.familia={nome:String(_famInfo.nome||"Família").slice(0,80),integrantes:_famInfo.membros.map(function(m){return{nome:String(m.nome||"").split(" ")[0].slice(0,40),total:Math.round((m.pat||0)*100)/100,pct:Math.round((m.pct||0)*1000)/10}})};
     return cvAnexarPosicoesVivas(_docF,c);
   }
   var doc=window.PortalCore.projetarPortal(c,cvExtrasPortal(c));
+  cvAnexarEvolucao(doc,c);
   return cvAnexarPosicoesVivas(doc,c);
 }
 window.cvProjetarPortal=cvProjetarPortal;
+/* ════════════ v585: EVOLUÇÃO DO PATRIMÔNIO (histórico do Gorila) ════════════
+   O painel recebe só {d:[datas], v:[valores], r:[rentabilidade acumulada]}: diário nos últimos ~13 meses e um ponto por mês
+   antes disso (no máximo 120 meses). Nada de nome de portfólio, origem ou dado interno. Ver evolucao-core.js. */
+function cvAnexarEvolucao(doc,c){
+  if(!doc||!c||!window.EvolCore)return doc;
+  try{var pk=window.EvolCore.paraPortal(window.EvolCore.serie(c._evolGorila));if(pk)doc.evolucaoSerie=pk;}catch(e){console.warn("[Portal] evolução",e);}
+  return doc;
+}
+function cvEvolucaoFamiliaPortal(famInfo){
+  if(!window.EvolCore||!famInfo||!Array.isArray(famInfo.membros)||!famInfo.membros.length)return null;
+  var lista=window._cvTodosClientes||((window._courinvestData||{}).cl)||[];
+  var porId={};lista.forEach(function(x){if(x&&x.id)porId[x.id]=x;});
+  var vistos={},evols=[];
+  famInfo.membros.forEach(function(m){if(m.id&&vistos[m.id])return;if(m.id)vistos[m.id]=1;var cl=porId[m.id]||lista.find(function(x){return x&&x.nome===m.nome;});evols.push(cl?cl._evolGorila:null);});
+  if(evols.some(function(e){return !e;}))return null;
+  return window.EvolCore.paraPortal(window.EvolCore.somarFamilia(evols));
+}
 /* ════════════ v565: CARTEIRA AO VIVO (global, multimercado, cotações com atraso) ════════════
    Cálculo e busca em cotacoes-core.js (fontes grátis, sem chave). Total = saldo do Gorila + delta dos ativos cotados.
    O painel recebe só as posições (nome, quantidade, preço e posição do Gorila). Nunca taxa ou fee da Courinvest. */
@@ -3378,7 +3450,10 @@ var CV_CORES_GRUPO=["#0F766E","#0369A1","#7C3AED","#B45309","#BE123C","#4B5563",
 function CvLinhaVivo({vivo,money,dadosAte,pal}){
   if(!vivo)return null;
   var P=pal||CV_PAL_CLARO;var CC=window.CvCotacoes;var tx=vivo.textos;
-  var dm=dadosAte?String(dadosAte).slice(0,10).split("-").reverse().slice(0,2).join("/"):"";
+  /* v585: a data da posição também cai num dia útil (arquivo exportado no domingo não vira "posição de 06/12") */
+  var _da=dadosAte?String(dadosAte).slice(0,10):"";
+  if(/^\d{4}-\d{2}-\d{2}$/.test(_da)&&window.CvCotacoes&&window.CvCotacoes.dataDoPregao){try{_da=window.CvCotacoes.dataDoPregao("B3",_da,Date.now())||_da;}catch(e){}}
+  var dm=_da?_da.split("-").reverse().slice(0,2).join("/"):"";
   return <div className="cv-vivo" style={{marginTop:10,display:"flex",flexDirection:"column",gap:5}}>
     {tx&&<div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
       <span className="cv-vivo-hoje" style={{padding:"4px 10px",borderRadius:999,background:tx.positivo?P.verdeF:P.vermF,color:tx.positivo?P.verde:P.verm,fontWeight:800,fontSize:13}}>{tx.rotulo}: {(vivo.hoje>=0?"+":"−")+money(Math.abs(vivo.hoje))+" ("+CC.fmtPct(vivo.hojePct)+")"}</span>
@@ -3387,10 +3462,10 @@ function CvLinhaVivo({vivo,money,dadosAte,pal}){
     {tx&&<div style={{fontSize:12,color:P.t3}}>{tx.rodape}</div>}
     {vivo.carregando&&<div style={{fontSize:12,color:P.t3}}>Buscando cotações…</div>}
     {!vivo.carregando&&!vivo.temCotacao&&vivo.cotaveis>0&&<div style={{fontSize:12,color:P.ambar}}>Cotações indisponíveis agora. Mostrando os valores do último fechamento da carteira.</div>}
-    {vivo.rf&&vivo.rf.valor>0&&<div style={{fontSize:12,color:P.t3,lineHeight:1.45}}>Renda fixa, fundos e caixa ({money(vivo.rf.valor)}): valores do dia útil anterior{dm?", posição de "+dm:""}{vivo.rf.diaEstimado>0?" · rendimento estimado de +"+money(vivo.rf.diaEstimado)+" por dia útil (pelo CDI)":""}</div>}
+    {vivo.rf&&vivo.rf.valor>0&&<div className="cv-vivo-rf" style={{fontSize:12,color:P.t3,lineHeight:1.45}}>{/* v585: texto curto e coerente — a renda fixa fica no valor da última posição; o rendimento pelo CDI é só uma estimativa (não entra no total) */}Renda fixa, fundos e caixa: {dm?"posição de "+dm+".":"valores da última posição da carteira."}{vivo.rf.diaEstimado>0?" Rendem cerca de +"+money(vivo.rf.diaEstimado)+" por dia útil (estimativa pelo CDI).":""}</div>}
   </div>;
 }
-var CV_STATUS={aovivo:{l:"Ao vivo",k:"verde"},fechado:{l:"Fechamento",k:"azul"},diario:{l:"Dia útil anterior",k:"cinza"},estimado:{l:"Estimado",k:"ambar"}};
+var CV_STATUS={aovivo:{l:"Ao vivo",k:"verde"},fechado:{l:"Fechamento",k:"azul"},diario:{l:"Última posição",k:"cinza"},estimado:{l:"Estimado",k:"ambar"}};
 /* Visão consolidada: total em reais, quebra por classe, país, moeda e instituição, variação do dia por posição. */
 function CvCarteiraAoVivo({vivo,money,pal,largo,consultor,oculto,pctFatia}){
   const[vista,sVista]=useState("classe");
@@ -3409,7 +3484,7 @@ function CvCarteiraAoVivo({vivo,money,pal,largo,consultor,oculto,pctFatia}){
     {l:"Total em reais",v:money(vivo.total)},
     {l:vivo.aberto?"Hoje":"Último pregão",v:vivo.temCotacao?sinal(vivo.hoje):"—",sub:vivo.temCotacao?CC.fmtPct(vivo.hojePct):"",c:vivo.temCotacao?corV(vivo.hoje):P.t3},
     {l:"Cotado em mercado ("+nVivo+")",v:money(vivo.valorVivo)},
-    {l:"Dia útil anterior",v:money(vivo.valorDiario)}
+    {l:"Última posição",v:money(vivo.valorDiario)}
   ];
   return <div id="cv-carteira-vivo">
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}>
@@ -3470,8 +3545,8 @@ function CvCarteiraAoVivo({vivo,money,pal,largo,consultor,oculto,pctFatia}){
     <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:10,fontSize:11,color:P.t3}}>
       {selo("aovivo")}<span>mercado aberto, até 15 min de atraso</span>
       {selo("fechado")}<span>último fechamento</span>
-      {selo("diario")}<span>valor do dia útil anterior</span>
-      {selo("estimado")}<span>dia útil anterior, com rendimento do dia estimado</span>
+      {selo("diario")}<span>valor da última posição da carteira</span>
+      {selo("estimado")}<span>última posição; o rendimento do dia é estimado</span>
     </div>
     <div style={{fontSize:11,color:P.t3,marginTop:6,lineHeight:1.45}}>Valores em outras moedas convertidos para reais pelo câmbio do momento. Valores informativos: o valor oficial é o da instituição onde o investimento está.</div>
     {consultor&&vivo.problemas.length>0&&<div style={{marginTop:8,fontSize:11,color:P.ambar,lineHeight:1.5}}>Só para você: ficaram com o valor do Gorila {vivo.problemas.map(function(p){return p.tk+" ("+p.motivo+")";}).join(", ")}.</div>}
@@ -3486,7 +3561,10 @@ function CvPatrimonioVivoHub({cliente,isMob}){
   var vivo=useCvPatrimonioVivo(posicoes,total,dadosAte);
   if(!vivo||!vivo.cotaveis)return null;
   var P=cvPalHub();
-  var dm=dadosAte?String(dadosAte).slice(0,10).split("-").reverse().slice(0,2).join("/"):"";
+  /* v585: a data da posição também cai num dia útil (arquivo exportado no domingo não vira "posição de 06/12") */
+  var _da=dadosAte?String(dadosAte).slice(0,10):"";
+  if(/^\d{4}-\d{2}-\d{2}$/.test(_da)&&window.CvCotacoes&&window.CvCotacoes.dataDoPregao){try{_da=window.CvCotacoes.dataDoPregao("B3",_da,Date.now())||_da;}catch(e){}}
+  var dm=_da?_da.split("-").reverse().slice(0,2).join("/"):"";
   return <Cd style={{padding:16}} hov={false}>
     <div id="cv-hub-vivo" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,flexWrap:"wrap",marginBottom:12}}>
       <div style={{minWidth:0}}>
@@ -4674,6 +4752,15 @@ function rd(st,ac){
     var _pgMeta={ts:Date.now(),eventos:_pgM.gorila,ate:ac.p.ate||"",arquivo:ac.p.arquivo||""};
     return {...st,cl:st.cl.map(function(c){return c.id===_pgAlvo.id?Object.assign({},c,{proventos:_pgM.lista,_proventosGorila:_pgMeta,_updatedAt:Date.now()}):c;})};
   }
+  /* v585: histórico do patrimônio (evolucao_*.json do robô do Gorila) — mescla por data no estado mais novo; reimportar não duplica */
+  if(ac.t==="EVOL_GORILA"){
+    var _egAlvo=ac.p.id?st.cl.find(function(c){return c.id===ac.p.id;}):gcAcharClienteExistente(st.cl,ac.p.nome||"");
+    if(!_egAlvo||!window.EvolCore){if(ac.p.onResult)ac.p.onResult(null);return st;}
+    var _egNovo=(ac.p.lidos||[]).reduce(function(acc,l){return window.EvolCore.mesclar(acc,l);},_egAlvo._evolGorila||null);
+    var _egSerie=window.EvolCore.serie(_egNovo);
+    if(ac.p.onResult)ac.p.onResult({nome:_egAlvo.nome,id:_egAlvo.id,pontos:_egSerie.length,de:_egSerie.length?_egSerie[0].d:null,ate:_egSerie.length?_egSerie[_egSerie.length-1].d:null});
+    return {...st,cl:st.cl.map(function(c){return c.id===_egAlvo.id?Object.assign({},c,{_evolGorila:_egNovo,_updatedAt:Date.now()}):c;})};
+  }
   if(ac.t==="RC"){var _rcId=ac.p.id,_rcNm=ac.p.nome.toLowerCase();
     /* v501: rede de segurança — reimportar (RC) nunca pode apagar lançamentos manuais (proventos, NFs, contratos).
        Une os do cliente antigo (mesmo id ou mesmo nome) com os do novo, por id. Restaurar backup passa noMerge. */
@@ -4693,6 +4780,8 @@ function rd(st,ac){
         });
         /* v537: a política de rebalanceamento (alvos, tolerâncias, histórico) nunca zera numa reimportação */
         if(_rcOld.rebal&&!_rcNovo.rebal)_rcUp.rebal=_rcOld.rebal;
+        /* v585: o histórico do patrimônio (Gorila) também nunca zera numa reimportação */
+        if(_rcOld._evolGorila&&!_rcNovo._evolGorila)_rcUp._evolGorila=_rcOld._evolGorila;
         _rcNovo=Object.assign({},_rcNovo,_rcUp);
       }
     }
@@ -9925,8 +10014,35 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       setTimeout(function(){fim&&fim(res)},300);
     });
   };
+  /* v585: arquivos de evolução do patrimônio (evolucao_*.json) — cada um no cliente do portfólio (mesma busca por nome) */
+  var importarEvolucaoLote=function(evolFiles,fim){
+    if(!evolFiles||!evolFiles.length||!window.EvolCore){fim&&fim([]);return}
+    var res=[];
+    Promise.all(evolFiles.map(function(f){return cvLerArquivoTexto(f).then(function(t){return {f:f,r:window.EvolCore.lerArquivo(t)}})})).then(function(lidos){
+      var porNome={};
+      lidos.forEach(function(x){
+        var nome=x.r.portfolio||x.r.cliente||window.EvolCore.nomeDoArquivo(x.f.name);
+        if(x.r.erro||!nome){res.push({arquivo:x.f.name,erro:x.r.erro||"cliente não identificado"});return}
+        var k=gcNormNome(nome);(porNome[k]=porNome[k]||{nome:nome,lidos:[]}).lidos.push(x.r);
+      });
+      Object.keys(porNome).forEach(function(k){
+        var g=porNome[k];
+        dp({t:"EVOL_GORILA",p:{nome:g.nome,lidos:g.lidos,onResult:function(r){res.push(r?r:{nome:g.nome,erro:"cliente não encontrado"});}}});
+      });
+      setTimeout(function(){fim&&fim(res)},300);
+    });
+  };
+  var msgEvol=function(res){
+    var ok=(res||[]).filter(function(r){return r&&!r.erro}),er=(res||[]).filter(function(r){return r&&r.erro});
+    return (ok.length?" · 📈 evolução do patrimônio: "+ok.length+" cliente"+(ok.length>1?"s":""):"")+(er.length?" · ⚠ evolução sem cliente: "+er.map(function(r){return r.nome||r.arquivo}).join(", "):"");
+  };
   var importGorilaBulk=function(files){
     if(!files||files.length===0)return;
+    /* v585: a evolução entra DEPOIS das posições e dos proventos (o reducer mescla no estado mais novo) */
+    var evolFiles=Array.from(files).filter(cvEhArquivoEvolucao);
+    var depoisEvol=function(){if(evolFiles.length)setTimeout(function(){importarEvolucaoLote(evolFiles,function(res){sGMsg(function(m){return (m||"✅")+msgEvol(res)})})},400)};
+    files=Array.from(files).filter(function(f){return !cvEhArquivoEvolucao(f)});
+    if(files.length===0){depoisEvol();return}
     var provFiles=Array.from(files).filter(cvEhArquivoProventos);
     var arr=Array.from(files).filter(function(f){return !cvEhArquivoProventos(f)&&/\.(xlsx|xls|pdf|csv)$/i.test(f.name)});
     var msgProv=function(res){
@@ -9934,8 +10050,8 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
       return (ok.length?" · 💎 proventos atualizados: "+ok.map(function(r){return r.nome+" ("+r.gorila+(r.manuaisMantidos?", "+r.manuaisMantidos+" manuais mantidos":"")+(r.manuaisDuplicados?", "+r.manuaisDuplicados+" manuais repetidos removidos":"")+")"}).join("; "):"")
         +(er.length?" · ⚠ proventos sem cliente: "+er.map(function(r){return r.nome||r.arquivo}).join(", "):"");
     };
-    if(arr.length===0&&provFiles.length){importarProventosLote(provFiles,function(res){sGMsg("✅"+msgProv(res))});return}
-    if(arr.length===0){sGMsg("⚠ Nenhum arquivo XLSX/PDF/CSV encontrado.");return}
+    if(arr.length===0&&provFiles.length){importarProventosLote(provFiles,function(res){sGMsg("✅"+msgProv(res));depoisEvol()});return}
+    if(arr.length===0){if(evolFiles.length){depoisEvol();return}sGMsg("⚠ Nenhum arquivo XLSX/PDF/CSV encontrado.");return}
     var total=arr.length;
     var results={ok:[],fail:[],skipped:[]};
     var startTime=Date.now();
@@ -9968,7 +10084,8 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
         }
         sBulkProgress({current:total,total:total,nome:"",results:results,done:true,preview:preview,elapsedSec:elapsed});
         sGMsg("✅ "+results.ok.length+"/"+total+" clientes importados em "+elapsed+"s · Dados atualizados no portal");
-        if(provFiles.length)setTimeout(function(){importarProventosLote(provFiles,function(res){sGMsg("✅ "+results.ok.length+"/"+total+" clientes importados em "+elapsed+"s"+msgProv(res))})},600);
+        if(provFiles.length)setTimeout(function(){importarProventosLote(provFiles,function(res){sGMsg("✅ "+results.ok.length+"/"+total+" clientes importados em "+elapsed+"s"+msgProv(res));depoisEvol()})},600);
+        else depoisEvol();
         return;
       }
       // Iniciar até PARALELO arquivos ao mesmo tempo
@@ -11582,7 +11699,7 @@ function CL({data:d,onSel:os,dispatch:dp,fi,sFi}){
         <input ref={bulkFolderRef} type="file" webkitdirectory="true" directory="true" multiple onChange={function(e){
           if(e.target.files.length===0){e.target.value="";return}
           /* Filtra só arquivos relevantes (XLSX, PDF, CSV) — pasta pode ter outros tipos */
-          var relevant=Array.from(e.target.files).filter(function(f){return /\.(xlsx|xls|pdf|csv)$/i.test(f.name)||(cvEhArquivoProventos(f)&&/\.(json|txt)$/i.test(f.name))});
+          var relevant=Array.from(e.target.files).filter(function(f){return /\.(xlsx|xls|pdf|csv)$/i.test(f.name)||cvEhArquivoEvolucao(f)||(cvEhArquivoProventos(f)&&/\.(json|txt)$/i.test(f.name))});
           if(relevant.length===0){alert("Nenhum arquivo XLSX, PDF ou CSV encontrado na pasta selecionada.");e.target.value="";return}
           if(relevant.length<e.target.files.length){
             /* Avisa que filtrou */
@@ -13093,6 +13210,25 @@ function CvSplash(){
     </div>
   );
 }
+/* v585: série de demonstração (inventada, determinística) para a pré-visualização do painel — nunca dados de cliente */
+function cvEvolucaoDemo(){
+  var E=window.EvolCore;if(!E)return null;
+  var seed=7;function rnd(){seed=(seed*16807)%2147483647;return seed/2147483647;}
+  var d=new Date(Date.UTC(2022,2,1)),fim=Date.UTC(2026,11,4),v=250000,acum=0,pts=[],mesAnt="";
+  while(d.getTime()<=fim){
+    var wd=d.getUTCDay();
+    if(wd!==0&&wd!==6){
+      var iso=d.toISOString().slice(0,10),ret=0.00038+(rnd()-0.5)*0.0065;
+      acum=(1+acum)*(1+ret)-1;v=v*(1+ret);
+      if(iso.slice(0,7)!==mesAnt){if(mesAnt)v+=1500;mesAnt=iso.slice(0,7);}
+      pts.push({d:iso,v:Math.round(v*100)/100,r:Math.round(acum*1e6)/1e6});
+    }
+    d.setUTCDate(d.getUTCDate()+1);
+  }
+  var k=400000/pts[pts.length-1].v;
+  pts.forEach(function(p){p.v=Math.round(p.v*k*100)/100;});
+  return E.paraPortal(pts);
+}
 function cvPortalDemoAna(){
   return {
     acessoAtivo:true,
@@ -13143,6 +13279,7 @@ function cvPortalDemoAna(){
       {nome:"CDB Exemplo 105% CDI",inst:"Banco Exemplo",data:"2027-03-15",valor:48000},
       {nome:"LCI Exemplo 92% CDI",inst:"Corretora Exemplo",data:"2027-11-01",valor:30000}
     ],
+    evolucaoSerie:cvEvolucaoDemo(),
     evolucao:[
       {ym:"2026-07",valor:372000},
       {ym:"2026-08",valor:378500},
@@ -13246,13 +13383,135 @@ function cvTalvezPortal(el){return window.innerWidth<600&&typeof ReactDOM!=="und
 function PreviaPainelCliente(props){
   var c=props.c;
   var doc=React.useMemo(function(){return cvProjetarPortal(c);},[c]);
-  return <div id="cv-previa-painel" style={{position:"fixed",inset:0,zIndex:100000,background:"#E5E7EB",display:"flex",flexDirection:"column"}}>
+  return <div id="cv-previa-painel" style={{position:"fixed",inset:0,zIndex:100001,background:"#E5E7EB",display:"flex",flexDirection:"column"}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,padding:"10px 16px",background:"#fff",borderBottom:"1px solid #E5E7EB",fontSize:13,color:"#6B7280"}}>
       <span>Pré-visualização — assim o cliente vê</span>
       <button id="cv-fechar-previa" onClick={props.onClose} style={{padding:"8px 14px",borderRadius:10,border:"1px solid #E5E7EB",background:"#fff",fontWeight:700,cursor:"pointer"}}>Fechar</button>
     </div>
     <div style={{flex:1,overflow:"auto"}}><PainelCliente docFixo={doc} semSair/></div>
   </div>;
+}
+/* v585: Evolução do patrimônio no Painel do Cliente — série diária/mensal do Gorila (doc.evolucaoSerie), seletor de período
+   como no Gorila (30 dias, Mês atual, No ano, 12 meses, Desde o início), eixo Y que acompanha os dados (não começa no zero),
+   meses no eixo X, toque/mouse mostra o valor do dia. R$ some com "Ocultar valores". Menos de 3 pontos: mensagem, sem reta. */
+function cvValorCurto(v){
+  var a=Math.abs(+v||0);
+  if(a>=1e6)return "R$ "+(v/1e6).toLocaleString("pt-BR",{minimumFractionDigits:a>=1e7?1:2,maximumFractionDigits:a>=1e7?1:2})+" mi";
+  if(a>=1e3)return "R$ "+Math.round(v/1e3).toLocaleString("pt-BR")+" mil";
+  return "R$ "+Math.round(v).toLocaleString("pt-BR");
+}
+function CvEvolucaoPatrimonio({doc,money,oculto,largo}){
+  var E=window.EvolCore;
+  var temSerie=!!(E&&doc&&doc.evolucaoSerie);
+  var pts=React.useMemo(function(){
+    if(temSerie)return E.desempacotar(doc.evolucaoSerie);
+    /* painel publicado antes da v585: um ponto por mês (ym) */
+    return ((doc&&doc.evolucao)||[]).map(function(p){var ym=String(p.ym||"");return /^\d{4}-\d{2}$/.test(ym)&&+p.valor>0?{d:ym+"-01",v:+p.valor,ym:ym}:null;}).filter(Boolean);
+  },[doc]);
+  var disp=React.useMemo(function(){return temSerie?E.disponiveis(pts):["inicio"];},[pts]);
+  const[per,sPer]=useState(function(){return temSerie?E.periodoPadrao(pts):"inicio";});
+  const[sel,sSel]=useState(-1);
+  const svgRef=React.useRef(null);
+  var periodo=disp.indexOf(per)>=0?per:(disp[0]||"inicio");
+  var rec=temSerie?E.recorte(pts,periodo):pts;
+  var desenho=E?E.amostrar(rec,240):rec;
+  var poucos=pts.length<3||rec.length<3;
+  var cab=<div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:8,flexWrap:"wrap"}}>
+    <div style={{fontSize:16,fontWeight:800}}>Evolução do patrimônio</div>
+    {!poucos&&temSerie&&pts.length>0&&<div style={{fontSize:11,color:"#6B7280"}}>até {E.rotuloData(pts[pts.length-1].d,"dia")}/{pts[pts.length-1].d.slice(0,4)}</div>}
+  </div>;
+  var abas=temSerie&&pts.length>=3?<div className="cv-evol-periodos" role="tablist" aria-label="Período do gráfico" style={{display:"flex",gap:6,flexWrap:"wrap",margin:"10px 0 0"}}>
+    {E.PERIODOS.map(function(p){var ok=disp.indexOf(p.k)>=0,on=p.k===periodo;return <button key={p.k} type="button" role="tab" aria-selected={on} disabled={!ok} onClick={function(){sPer(p.k);sSel(-1);}} style={{flex:"0 0 auto",padding:"7px 11px",borderRadius:999,border:"1px solid "+(on?"#0F766E":"#E5E7EB"),background:on?"#0F766E":"#fff",color:on?"#fff":ok?"#374151":"#C0C4CC",fontWeight:700,fontSize:12,cursor:ok?"pointer":"default",whiteSpace:"nowrap"}}>{p.l}</button>;})}
+  </div>:null;
+  if(poucos){
+    return <div>{cab}{abas}
+      <div className="cv-evol-poucos" style={{marginTop:12,padding:"16px 14px",borderRadius:14,background:"#F9FAFB",border:"1px dashed #D1D5DB",fontSize:13,color:"#4B5563",lineHeight:1.5,textAlign:"center"}}>
+        {pts.length<3?"Seu gráfico de evolução aparece aqui assim que a carteira tiver pelo menos 3 pontos de histórico.":"Ainda há poucos dados neste período. Escolha um período maior."}
+      </div>
+    </div>;
+  }
+  var W=640,H=largo?250:270,PL=108,PR=14,PT=14,PB=34;
+  var esc=E?E.escala(desenho.map(function(p){return p.v;}),4):{min:Math.min.apply(null,desenho.map(function(p){return p.v}))*0.97,max:Math.max.apply(null,desenho.map(function(p){return p.v}))*1.03,marcas:[]};
+  var rng=(esc.max-esc.min)||1;
+  /* v585: eixo X pelo tempo (pontos mensais antigos + diários recentes ficam na proporção certa) */
+  var fx=E?E.posX(desenho):desenho.map(function(p,i){return i/Math.max(1,desenho.length-1);});
+  var x=function(i){return PL+(fx[i]||0)*(W-PL-PR);};
+  var y=function(v){return PT+(H-PT-PB)-(v-esc.min)/rng*(H-PT-PB);};
+  var linha=desenho.map(function(p,i){return x(i).toFixed(1)+","+y(p.v).toFixed(1);}).join(" ");
+  var area=x(0).toFixed(1)+","+(H-PB)+" "+linha+" "+x(desenho.length-1).toFixed(1)+","+(H-PB);
+  var rx=E?E.rotulosTempo(desenho,largo?6:4):[];
+  var var_=E?E.variacao(rec):null;
+  var sobe=var_?(var_.rent!=null?var_.rent:var_.delta)>=0:true;
+  var cor=sobe?"#0F766E":"#B91C1C";
+  var iSel=sel>=0&&sel<desenho.length?sel:desenho.length-1;
+  var pSel=desenho[iSel];
+  var escolher=function(ev){
+    var el=svgRef.current;if(!el)return;
+    var rc=el.getBoundingClientRect();var cx=(ev.touches&&ev.touches[0]?ev.touches[0].clientX:ev.clientX);
+    var vx=(cx-rc.left)/Math.max(1,rc.width)*W;
+    var f=(vx-PL)/Math.max(1,W-PL-PR);
+    var i=E?E.indicePorFracao(fx,f):Math.round(f*(desenho.length-1));
+    sSel(Math.max(0,Math.min(desenho.length-1,i)));
+  };
+  var fmtPct=function(v){return (v>=0?"+":"−")+Math.abs(v).toFixed(2).replace(".",",")+"%";};
+  var dataLonga=function(d){var q=String(d).split("-");return q[2]+"/"+q[1]+"/"+q[0];};
+  return <div>
+    {cab}
+    {abas}
+    {var_&&<div className="cv-evol-resumo" style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:12}}>
+      {var_.rent!=null&&<div style={{flex:"1 1 140px",padding:"10px 12px",borderRadius:14,background:var_.rent>=0?"#ECFDF5":"#FEF2F2"}}>
+        <div style={{fontSize:11,fontWeight:700,color:"#6B7280"}}>Rentabilidade no período</div>
+        <div style={{fontSize:18,fontWeight:800,color:var_.rent>=0?"#15803D":"#B91C1C",fontFamily:"'JetBrains Mono',monospace"}}>{fmtPct(var_.rent)}</div>
+      </div>}
+      <div style={{flex:"1 1 140px",padding:"10px 12px",borderRadius:14,background:"#F9FAFB"}}>
+        <div style={{fontSize:11,fontWeight:700,color:"#6B7280"}}>Variação do patrimônio</div>
+        <div style={{fontSize:18,fontWeight:800,color:var_.delta>=0?"#15803D":"#B91C1C",fontFamily:"'JetBrains Mono',monospace"}}>{(var_.delta>=0?"+":"−")+money(Math.abs(var_.delta))}</div>
+        {var_.pctValor!=null&&<div style={{fontSize:11,color:"#6B7280",marginTop:1}}>{fmtPct(var_.pctValor)} · inclui aportes e resgates</div>}
+      </div>
+    </div>}
+    <div className="cv-evol-ponto" aria-live="polite" style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:8,marginTop:12,fontSize:12,color:"#6B7280"}}>
+      <span>{temSerie?dataLonga(pSel.d):(pSel.ym||"").split("-").reverse().join("/")}</span>
+      <span style={{fontSize:14,fontWeight:800,color:"#111827",fontFamily:"'JetBrains Mono',monospace"}}>{money(pSel.v)}</span>
+    </div>
+    <svg ref={svgRef} className="cv-evol-grafico" viewBox={"0 0 "+W+" "+H} width="100%" role="img" aria-label="Evolução do patrimônio" style={{display:"block",marginTop:4,touchAction:"pan-y",cursor:"crosshair"}}
+      onMouseMove={escolher} onTouchStart={escolher} onTouchMove={escolher} onClick={escolher} onMouseLeave={function(){sSel(-1);}}>
+      <defs><linearGradient id="cvEvolGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={cor} stopOpacity=".22"/><stop offset="100%" stopColor={cor} stopOpacity="0"/></linearGradient></defs>
+      {esc.marcas.filter(function(m){return m>=esc.min&&m<=esc.max;}).map(function(m){return <g key={m}>
+        <line x1={PL} x2={W-PR} y1={y(m)} y2={y(m)} stroke="#EEF0F3" strokeWidth="1.5"/>
+        <text x={PL-12} y={y(m)+6} textAnchor="end" fontSize="17" fill="#9CA3AF">{oculto?"•••":cvValorCurto(m)}</text>
+      </g>;})}
+      <polygon points={area} fill="url(#cvEvolGrad)"/>
+      <polyline points={linha} fill="none" stroke={cor} strokeWidth="3.2" strokeLinejoin="round" strokeLinecap="round"/>
+      <line x1={x(iSel)} x2={x(iSel)} y1={PT} y2={H-PB} stroke="#9CA3AF" strokeDasharray="4 4" strokeWidth="1.5"/>
+      <circle cx={x(iSel)} cy={y(pSel.v)} r="7" fill="#fff" stroke={cor} strokeWidth="3.5"/>
+      {rx.map(function(r,k){return <text key={r.i} x={x(r.i)} y={H-8} textAnchor={k===0?"start":k===rx.length-1?"end":"middle"} fontSize="17" fill="#6B7280">{r.t}</text>;})}
+    </svg>
+    <div style={{fontSize:11,color:"#9CA3AF",marginTop:4}}>Toque no gráfico para ver o valor de cada dia.</div>
+  </div>;
+}
+/* v585: menu inferior do painel no celular — rola na horizontal, esmaece a borda que ainda tem itens e marca a seção visível */
+function CvPortalNav({itens}){
+  const ref=React.useRef(null);
+  const[ativo,sAtivo]=useState(itens[0]&&itens[0].id);
+  const[bordas,sBordas]=useState("");
+  var medir=function(){var el=ref.current;if(!el)return;var b=(el.scrollLeft>4?" cv-nav-esq":"")+(el.scrollLeft+el.clientWidth<el.scrollWidth-4?" cv-nav-dir":"");sBordas(function(x){return x===b?x:b;});};
+  useEffect(function(){medir();window.addEventListener("resize",medir);return function(){window.removeEventListener("resize",medir);};},[itens.length]);
+  useEffect(function(){
+    if(typeof IntersectionObserver==="undefined")return;
+    var io=new IntersectionObserver(function(ents){
+      var vis=ents.filter(function(e){return e.isIntersecting;}).sort(function(a,b){return a.boundingClientRect.top-b.boundingClientRect.top;});
+      if(vis[0])sAtivo(vis[0].target.id);
+    },{rootMargin:"-35% 0px -55% 0px"});
+    itens.forEach(function(it){var el=document.getElementById(it.id);if(el)io.observe(el);});
+    return function(){io.disconnect();};
+  },[itens.map(function(i){return i.id;}).join("|")]);
+  useEffect(function(){
+    var el=ref.current;if(!el)return;var b=el.querySelector('button[data-id="'+ativo+'"]');
+    if(b&&b.scrollIntoView){var l=b.offsetLeft-(el.clientWidth-b.offsetWidth)/2;el.scrollTo?el.scrollTo({left:Math.max(0,l),behavior:"smooth"}):(el.scrollLeft=Math.max(0,l));}
+  },[ativo]);
+  return <div className={"cv-portal-nav"+bordas}><nav ref={ref} className="cv-portal-nav-rolo" aria-label="Seções do painel" onScroll={medir}>
+    {itens.map(function(it){return <button key={it.id} data-id={it.id} type="button" className={ativo===it.id?"on":""} aria-current={ativo===it.id?"true":undefined} onClick={function(){sAtivo(it.id);var el=document.getElementById(it.id);if(el)el.scrollIntoView({behavior:"smooth",block:"start"});}}>{it.l}</button>;})}
+  </nav></div>;
 }
 function PainelCliente(props){
   var user=props.user;
@@ -13441,31 +13700,8 @@ function PainelCliente(props){
           <button type="button" onClick={function(){var r=doc.relatorios[0];try{localStorage.setItem("cv_rel_visto:"+(doc.email||doc.clientId||"")+"/"+r.mes,"1");}catch(e){}sAvisoRel(false);if(r&&r.url)window.open(r.url,"_blank","noopener");}} style={{height:40,padding:"0 14px",borderRadius:14,border:"none",background:"#0F766E",color:"#fff",fontWeight:800,cursor:"pointer"}}>Ver relatório</button>
         </div>}
 
-        {doc.evolucao&&doc.evolucao.length>1&&<div id="cv-painel-evolucao" className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}>
-          <div style={{fontSize:16,fontWeight:800}}>Evolução do patrimônio</div>
-          <div style={{fontSize:12,color:"#6B7280",marginTop:2}}>Pontos reais da carteira, do mais antigo ao mais recente.</div>
-          {(function(){
-            var pontos=doc.evolucao;
-            var W=640,H=160,PL=10,PR=10,PT=16,PB=28;
-            var vals=pontos.map(function(pt){return pt.valor;});
-            var minV=Math.min.apply(null,vals)*0.97,maxV=Math.max.apply(null,vals)*1.03,rng=maxV-minV||1;
-            var x=function(i){return PL+i*((W-PL-PR)/Math.max(1,pontos.length-1));};
-            var y=function(v){return PT+(H-PT-PB)-(v-minV)/rng*(H-PT-PB);};
-            var pts=pontos.map(function(pt,i){return x(i)+","+y(pt.valor);}).join(" ");
-            var area=x(0)+","+(H-PB)+" "+pts+" "+x(pontos.length-1)+","+(H-PB);
-            var rotuloYm=function(ym){if(!ym)return "";var p=String(ym).split("-");return (p[1]||"")+"/"+(p[0]||"");};
-            return <div style={{marginTop:10}}>
-              <svg viewBox={"0 0 "+W+" "+H} width="100%" height={largo?180:140} preserveAspectRatio="none" role="img" aria-label="Evolução do patrimônio">
-                <polygon points={area} fill="#CCFBF1" opacity=".75"/>
-                <polyline points={pts} fill="none" stroke="#0F766E" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round"/>
-                {pontos.map(function(pt,i){return <circle key={pt.ym||i} cx={x(i)} cy={y(pt.valor)} r="4.5" fill="#0F766E"/>;})}
-              </svg>
-              <div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:"#6B7280",marginTop:2}}>
-                <span>{rotuloYm(pontos[0].ym)}</span>
-                <span>{rotuloYm(pontos[pontos.length-1].ym)} · {money(pontos[pontos.length-1].valor)}</span>
-              </div>
-            </div>;
-          })()}
+        {(doc.evolucaoSerie||(doc.evolucao&&doc.evolucao.length>0))&&<div id="cv-painel-evolucao" className="cv-sobe" style={Object.assign({},card,{marginBottom:12})}>
+          <CvEvolucaoPatrimonio doc={doc} money={money} oculto={oculto} largo={largo}/>
         </div>}
 
         {doc.rentabilidade&&doc.rentabilidade.periodos&&doc.rentabilidade.periodos.length>0&&(function(){
@@ -13804,7 +14040,7 @@ function PainelCliente(props){
       </div>
       {(function(){
         var itens=[{id:"cv-painel-patrimonio",l:"Início"}];
-        if(doc.evolucao&&doc.evolucao.length>1)itens.push({id:"cv-painel-evolucao",l:"Evolução"});
+        if(doc.evolucaoSerie||(doc.evolucao&&doc.evolucao.length>0))itens.push({id:"cv-painel-evolucao",l:"Evolução"});
         if(doc.rentabilidade&&doc.rentabilidade.periodos&&doc.rentabilidade.periodos.length)itens.push({id:"cv-painel-rentabilidade",l:"Rentab."});
         if(vivoPortal&&vivoPortal.cotaveis>0)itens.push({id:"cv-carteira-vivo",l:"Carteira"});
         itens.push({id:"cv-painel-aporte",l:"Mês"});
@@ -13812,9 +14048,7 @@ function PainelCliente(props){
         if(doc.proventos)itens.push({id:"cv-painel-proventos",l:"Proventos"});
         if(doc.vencimentos&&doc.vencimentos.length)itens.push({id:"cv-painel-vencimentos",l:"Vencimentos"});
         itens.push({id:"cv-painel-relatorios",l:"Relatórios"});
-        return <nav className="cv-portal-nav" aria-label="Seções do painel">
-          {itens.map(function(it){return <button key={it.id} type="button" onClick={function(){var el=document.getElementById(it.id);if(el)el.scrollIntoView({behavior:"smooth",block:"start"});}}>{it.l}</button>;})}
-        </nav>;
+        return <CvPortalNav itens={itens}/>;
       })()}
     </div>
   );
@@ -15152,6 +15386,24 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
       },comPosicoes?1500:0);
     });
   };
+  /* v585: evolução do patrimônio (evolucao_*.json) no "📥 Gorila" da ficha — confere o nome como os outros arquivos */
+  var importarEvolucaoGorilaFicha=function(files,depois){
+    if(!window.EvolCore)return;
+    Promise.all(files.map(function(f){return cvLerArquivoTexto(f).then(function(t){return window.EvolCore.lerArquivo(t)})})).then(function(rs){
+      var ok=rs.filter(function(r){return !r.erro});
+      if(!ok.length){sCorrMsg("⚠ "+((rs[0]&&rs[0].erro)||"arquivo de evolução não reconhecido"));return}
+      var _nomeEv=ok[0].cliente||ok[0].portfolio||window.EvolCore.nomeDoArquivo(files[0].name);
+      var _confEv=cvConferirNomeImport(_nomeEv,c);
+      if(!_confEv.ok&&!confirm(cvTextoOverrideNome(_confEv,c))){sCorrMsg("⚠ Evolução não importada: "+_confEv.motivo);return}
+      setTimeout(function(){
+        dp({t:"EVOL_GORILA",p:{id:c.id,lidos:ok,onResult:function(r){
+          if(!r)return;
+          var txt="📈 evolução do patrimônio: "+r.pontos+" dias ("+String(r.de||"").split("-").reverse().join("/")+" a "+String(r.ate||"").split("-").reverse().join("/")+")";
+          setTimeout(function(){sCorrMsg(function(m){return (m&&m.indexOf("✅")>=0?m+" • ":"✅ ")+txt});setTimeout(function(){sCorrMsg("")},8000)},0);
+        }}});
+      },depois?2500:0);
+    });
+  };
   const smInp={padding:"6px 8px",background:T.w3,border:"1px solid "+T.bdrL,borderRadius:6,color:T.t1,fontSize:12,fontWeight:600,fontFamily:"'JetBrains Mono',monospace",outline:"none",width:"100%",boxSizing:"border-box"};
 
   const presets=[
@@ -15843,9 +16095,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var fv=cvClienteRelatorio(c);if(!fv)return false;
     /* v571: garante o familia-core.js desta versão antes de montar a família (um arquivo velho em
        cache do navegador junto com o index.html novo somava os ativos da família errado) */
-    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="584")&&!_recarregou&&typeof document!=="undefined"){
+    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="585")&&!_recarregou&&typeof document!=="undefined"){
       sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
-      var _sc=document.createElement("script");_sc.src="familia-core.js?v=584&t="+Date.now();
+      var _sc=document.createElement("script");_sc.src="familia-core.js?v=585&t="+Date.now();
       _sc.onload=_sc.onerror=function(){gerarRelFamilia(tipo,true);};
       document.head.appendChild(_sc);return true;
     }
@@ -23409,7 +23661,7 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
                 <h4 style={{margin:0,fontSize:13,fontWeight:700,color:T.gold}}>Ativos ({ativos.length})</h4>
                 <div style={{display:"flex",gap:4,alignItems:"center"}}>
                   {corrMsg && <span style={{fontSize:9,fontWeight:600,color:corrMsg.indexOf("✅")>=0?T.green:T.orange}}>{corrMsg}</span>}
-                  <input ref={corrFileRef} type="file" multiple accept=".csv,.txt,.tsv,.xlsx,.xls,.pdf,.json,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf,text/csv,text/plain,application/json,*/*" onChange={function(e){var _fs=Array.from(e.target.files||[]);var _pv=_fs.filter(cvEhArquivoProventos);var _ps=_fs.filter(function(f){return !cvEhArquivoProventos(f)});if(_ps[0])importCorretora(_ps[0]);if(_pv.length)importarProventosGorilaFicha(_pv,_ps.length>0);e.target.value=""}} style={{display:"none"}}/>
+                  <input ref={corrFileRef} type="file" multiple accept=".csv,.txt,.tsv,.xlsx,.xls,.pdf,.json,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf,text/csv,text/plain,application/json,*/*" onChange={function(e){var _fs=Array.from(e.target.files||[]);var _ev=_fs.filter(cvEhArquivoEvolucao);_fs=_fs.filter(function(f){return !cvEhArquivoEvolucao(f)});var _pv=_fs.filter(cvEhArquivoProventos);var _ps=_fs.filter(function(f){return !cvEhArquivoProventos(f)});if(_ps[0])importCorretora(_ps[0]);if(_pv.length)importarProventosGorilaFicha(_pv,_ps.length>0);if(_ev.length)importarEvolucaoGorilaFicha(_ev,_ps.length>0||_pv.length>0);e.target.value=""}} style={{display:"none"}}/>
                   <Bt v="secondary" onClick={function(){corrFileRef.current&&corrFileRef.current.click()}} style={{fontSize:9,padding:"4px 8px"}}>📥 Gorila</Bt>
                   <input ref={perf12mRef} type="file" accept=".xlsx,.xls" onChange={function(e){if(e.target.files[0])importPerf12m(e.target.files[0]);e.target.value=""}} style={{display:"none"}}/>
                   <Bt v="secondary" onClick={function(){perf12mRef.current&&perf12mRef.current.click()}} title="Importa SOMENTE performance/benchmarks (12m, 24m, Início). Não altera ativos nem patrimônio do mês." style={{fontSize:9,padding:"4px 8px",color:T.cyan,border:"1px solid rgba(56,189,248,0.3)"}}>📊 12M</Bt>
@@ -46742,7 +46994,11 @@ function App({authUser,preview}){
       if(lc&&!rc)return lc; /* só existe local — criado/editado aqui, ainda não sincronizado */
       if(rc&&!lc)return rc; /* só existe remoto — criado em outro dispositivo */
       var lTs=lc._updatedAt||0,rTs=rc._updatedAt||0;
-      return (lTs>=rTs)?lc:rc; /* empate ou local mais novo fica com local; senão remoto vence */
+      var esc=(lTs>=rTs)?lc:rc,outro=esc===lc?rc:lc; /* empate ou local mais novo fica com local; senão remoto vence */
+      /* v585: o histórico do patrimônio não fica no localStorage — se o lado escolhido não o tem, vem do outro lado */
+      if(!esc._evolGorila&&outro&&outro._evolGorila)esc=Object.assign({},esc,{_evolGorila:outro._evolGorila});
+      if(!esc._evolNuv&&outro&&outro._evolNuv)esc=Object.assign({},esc,{_evolNuv:outro._evolNuv});
+      return esc;
     }).filter(function(c){
       /* excluído (lápide) e não recriado/editado depois da exclusão → não volta */
       return !(excl[c.id]&&excl[c.id]>=(c._updatedAt||0));
@@ -46755,7 +47011,10 @@ function App({authUser,preview}){
     /* v578: proventos grandes vão para documentos próprios (ver "PROVENTOS NUVEM") */
     var _pn=cvProvNuvPlano(clientes);
     var provDocs=_pn.docs;
-    var clLight=_pn.cl.map(function(c){
+    /* v585: histórico do patrimônio em documentos próprios (ver "EVOLUÇÃO NUVEM") */
+    var _en=cvEvolNuvPlano(_pn.cl);
+    Object.keys(_en.docs).forEach(function(k){provDocs[k]=_en.docs[k]});
+    var clLight=_en.cl.map(function(c){
       var cp=Object.assign({},c);
       delete cp._backupAntesImport; /* ~50% do tamanho — nunca precisa ir pro Firestore */
       if(cp._ativosImport&&cp._ativosImport.length>0){
@@ -46793,6 +47052,13 @@ function App({authUser,preview}){
       return window._fbDB.collection("workspaces").doc(id).get().then(function(sn){
         return (sn&&sn.exists)?sn.data():null;
       });
+    },clLocal);
+  };
+  /* v585: lê os documentos de evolução do patrimônio (evol_<id>) dos clientes marcados */
+  var _restaurarEvolNuvem=function(clRemoto,clLocal){
+    if(!window._fbDB)return Promise.resolve(clRemoto);
+    return cvEvolNuvRestaurar(clRemoto,function(id){
+      return window._fbDB.collection("workspaces").doc(id).get().then(function(sn){return (sn&&sn.exists)?sn.data():null;});
     },clLocal);
   };
   /* v561: grava o resumo de quem tem e-mail de acesso. Falha aqui não desfaz o save do Hub. */
@@ -46835,9 +47101,11 @@ function App({authUser,preview}){
       var _s0=results[0];
       if(_s0&&_s0.exists){
         var _d0=_s0.data();
+        var _temEvol=_d0&&Array.isArray(_d0.cl)&&_d0.cl.some(function(c){return c&&c._evolNuv});
         if(_d0&&Array.isArray(_d0.cl)&&_d0.cl.some(function(c){return c&&c._provNuv&&c._provNuv.k>0})){
-          return _restaurarProventosNuvem(_d0.cl,d.cl).then(function(cl){results._clProv=cl;return results});
+          return _restaurarProventosNuvem(_d0.cl,d.cl).then(function(cl){return _temEvol?_restaurarEvolNuvem(cl,d.cl):cl}).then(function(cl){results._clProv=cl;return results});
         }
+        if(_temEvol)return _restaurarEvolNuvem(_d0.cl,d.cl).then(function(cl){results._clProv=cl;return results});
       }
       return results;
     }).then(function(results){
@@ -46921,7 +47189,8 @@ function App({authUser,preview}){
   
   useEffect(function(){
     if(preview)return;
-    try{localStorage.setItem("courinvest_data_v1",JSON.stringify(d))}
+    /* v585: o histórico do patrimônio (_evolGorila) não vai para o localStorage (cabe pouco); volta da nuvem ao abrir */
+    try{localStorage.setItem("courinvest_data_v1",JSON.stringify(d,function(k,v){return k==="_evolGorila"?undefined:v}))}
     catch(e){console.warn("localStorage save failed:",e)}
     if(isInitialLoadRef.current||skipNextSaveRef.current){
       if(skipNextSaveRef.current) console.log("[Sync] Skip save (flag ativo). Entradas fin:",((d.fin&&d.fin.entradas)||[]).length);
@@ -47017,7 +47286,7 @@ function App({authUser,preview}){
           }
           return c;
         });
-        return _restaurarProventosNuvem(data.cl,clRef.current).then(function(cl){data.cl=cl;aplicarAtualizacaoRemota(data)});
+        return _restaurarProventosNuvem(data.cl,clRef.current).then(function(cl){return _restaurarEvolNuvem(cl,clRef.current)}).then(function(cl){data.cl=cl;aplicarAtualizacaoRemota(data)});
       }).catch(function(e){
         console.warn("[Sync] Falha ao buscar main_ativos no listener, aplicando sem merge de ativos:",e);
         aplicarAtualizacaoRemota(data);
@@ -47344,7 +47613,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"584")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v584: Na aba Relatório Anual de IR, saiu o quadro “Regras fiscais v553 — corrigidas e a conferir”. A apuração, o dossiê do ano e o envio do relatório permanecem iguais. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v583: Painel do Cliente: “Ocultar valores” também esconde percentuais que revelam reais (alocação e progresso); a rentabilidade da carteira (% no mês e vs CDI, IPCA e Ibovespa) permanece visível. Um único “Atualizado em” no lugar de vários relógios. Sem o botão de tema do Hub e sem o jargão D-1 — passamos a “dia útil anterior”. O endereço antigo do portal redireciona para este painel, com o login por link funcionando. Novos blocos: rentabilidade vs CDI, IPCA e Ibovespa (mês, ano e 12 meses; se um índice não estiver disponível, a célula some); proventos dos últimos 12 meses com Dividend Yield do Brasil, dos EUA e consolidado (sem custo, sem Dividend on Cost, sem preço médio); próximos vencimentos de renda fixa (ativo, instituição, data e valor atual, nos próximos 12 meses); relatórios mensais em PDF já enviados, para baixar de novo, com aviso quando chega um novo. Evolução do patrimônio com pontos reais e, no celular, um menu fixo no rodapé para pular as seções. Benchmark da carteira adaptado ao formato da carteira: renda fixa e caixa → CDI, ações → Ibovespa, fundos imobiliários → IFIX, exterior → S&amp;P 500 ou Nasdaq-100 (fundos e empresas de tecnologia), em reais. O painel mostra o “Benchmark da sua carteira” (índices ponderados pela alocação atual) no mês, no ano e em 12 meses, a diferença para a carteira e o índice principal (o da maior fatia) com uma frase explicando a escolha; só aparecem os índices das classes que o cliente tem, mais o IPCA. O mesmo benchmark entra na ficha (vs Benchmarks) e no relatório em PDF. Séries diárias da B3, Yahoo Finance e Banco Central, atualizadas por um workflow do GitHub; se faltar dado, a célula fica em branco. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v582: Painel do Cliente: cada caixinha agora é clicável e abre o detalhamento dos investimentos que a compõem (nome, instituição, classe, valor da caixinha e, se for parcial, % do investimento), do maior para o menor, com o total igual ao valor da caixinha. Vale para vínculo ativo a ativo e para as regras automáticas. O painel recebe só a lista calculada, nunca as regras; ela é gravada junto com o resto do painel a cada salvamento do Hub (inclui cada importação da carteira). </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v581: Caixinhas (objetivos) com regra automática. Além de vincular ativo a ativo, cada objetivo pode receber tudo o que está numa instituição (ex.: Inter) e/ou numa classe (renda fixa, renda variável, exterior…). O valor se atualiza sozinho a cada importação da carteira; o vínculo manual continua valendo e vem primeiro. Na ficha (Planejamento › Controle financeiro › Objetivos) aparece quanto do patrimônio ainda está fora das caixinhas. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"585")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v585: No Painel do Cliente, a Evolução do patrimônio ganhou o histórico completo da carteira (desde o início), com seletor de período — 30 dias, Mês atual, No ano, 12 meses e Desde o início —, rentabilidade e variação do período, eixo que não começa no zero e toque para ver o valor de cada dia; o “Último pregão” e o “Mercados fechados” sempre mostram o último pregão real (nunca sábado, domingo ou feriado); a linha da renda fixa ficou mais curta e clara; e, no celular, o menu de baixo rola de lado sem cortar os nomes e o botão de tema não fica mais por cima dele. O robô do Gorila passa a trazer o histórico de patrimônio junto com as posições. </div><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v584: Na aba Relatório Anual de IR, saiu o quadro “Regras fiscais v553 — corrigidas e a conferir”. A apuração, o dossiê do ano e o envio do relatório permanecem iguais. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v583: Painel do Cliente: “Ocultar valores” também esconde percentuais que revelam reais (alocação e progresso); a rentabilidade da carteira (% no mês e vs CDI, IPCA e Ibovespa) permanece visível. Um único “Atualizado em” no lugar de vários relógios. Sem o botão de tema do Hub e sem o jargão D-1 — passamos a “dia útil anterior”. O endereço antigo do portal redireciona para este painel, com o login por link funcionando. Novos blocos: rentabilidade vs CDI, IPCA e Ibovespa (mês, ano e 12 meses; se um índice não estiver disponível, a célula some); proventos dos últimos 12 meses com Dividend Yield do Brasil, dos EUA e consolidado (sem custo, sem Dividend on Cost, sem preço médio); próximos vencimentos de renda fixa (ativo, instituição, data e valor atual, nos próximos 12 meses); relatórios mensais em PDF já enviados, para baixar de novo, com aviso quando chega um novo. Evolução do patrimônio com pontos reais e, no celular, um menu fixo no rodapé para pular as seções. Benchmark da carteira adaptado ao formato da carteira: renda fixa e caixa → CDI, ações → Ibovespa, fundos imobiliários → IFIX, exterior → S&amp;P 500 ou Nasdaq-100 (fundos e empresas de tecnologia), em reais. O painel mostra o “Benchmark da sua carteira” (índices ponderados pela alocação atual) no mês, no ano e em 12 meses, a diferença para a carteira e o índice principal (o da maior fatia) com uma frase explicando a escolha; só aparecem os índices das classes que o cliente tem, mais o IPCA. O mesmo benchmark entra na ficha (vs Benchmarks) e no relatório em PDF. Séries diárias da B3, Yahoo Finance e Banco Central, atualizadas por um workflow do GitHub; se faltar dado, a célula fica em branco. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v582: Painel do Cliente: cada caixinha agora é clicável e abre o detalhamento dos investimentos que a compõem (nome, instituição, classe, valor da caixinha e, se for parcial, % do investimento), do maior para o menor, com o total igual ao valor da caixinha. Vale para vínculo ativo a ativo e para as regras automáticas. O painel recebe só a lista calculada, nunca as regras; ela é gravada junto com o resto do painel a cada salvamento do Hub (inclui cada importação da carteira). </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v581: Caixinhas (objetivos) com regra automática. Além de vincular ativo a ativo, cada objetivo pode receber tudo o que está numa instituição (ex.: Inter) e/ou numa classe (renda fixa, renda variável, exterior…). O valor se atualiza sozinho a cada importação da carteira; o vínculo manual continua valendo e vem primeiro. Na ficha (Planejamento › Controle financeiro › Objetivos) aparece quanto do patrimônio ainda está fora das caixinhas. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -47652,6 +47921,7 @@ function cvEhPainelCliente(){
     if(/[?&]preview=(painel|login|splash)(?:&|$)/.test(s))return true;
     if(document.body&&document.body.classList.contains("cv-painel-cliente"))return true;
     if(document.documentElement&&document.documentElement.classList.contains("cv-painel-cliente"))return true;
+    if(document.getElementById("cv-previa-painel")||document.getElementById("cv-portal"))return true;
   }catch(e){}
   return false;
 }
@@ -47671,7 +47941,7 @@ function ThemeRoot(){
     var sync=function(){sOcultarTema(cvEhPainelCliente());};
     sync();
     var mo=new MutationObserver(sync);
-    if(document.body)mo.observe(document.body,{attributes:true,attributeFilter:["class"]});
+    if(document.body)mo.observe(document.body,{attributes:true,attributeFilter:["class"],childList:true});
     if(document.documentElement)mo.observe(document.documentElement,{attributes:true,attributeFilter:["class"]});
     window.addEventListener("popstate",sync);
     return function(){mo.disconnect();window.removeEventListener("popstate",sync);};
@@ -47705,7 +47975,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '584'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
+  var SW_VERSION = '585'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [

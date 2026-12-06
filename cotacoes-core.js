@@ -1,4 +1,4 @@
-/* Courinvest Hub v565 — carteira ao vivo, global e multimercado (cotações com atraso de até 15 min).
+/* Courinvest Hub v565 (calendário de pregões na v585) — carteira ao vivo, global e multimercado (cotações com atraso de até 15 min).
    Fontes grátis, sem chave e com CORS aberto, chamadas direto do navegador (nenhum segredo no repositório):
      - CNBC (quote.cnbc.com): B3 (ações, FIIs, ETFs, BDRs), EUA (NYSE/Nasdaq), Europa (Londres, XETRA, Euronext,
        Milão, Madri, Suíça), Canadá, Austrália, Japão, Hong Kong; várias por chamada. Também é reserva de câmbio e cripto;
@@ -159,13 +159,75 @@
     } catch (e) { return null; }
     return { data: o.year + "-" + o.month + "-" + o.day, hm: (+o.hour % 24) * 60 + (+o.minute), wd: o.weekday };
   }
+  /* v585: calendário de pregões. Fim de semana nunca é pregão; B3 e NYSE/Nasdaq também fecham nos feriados abaixo
+     (B3: Confraternização, Carnaval seg/ter, Sexta-feira Santa, Tiradentes, Trabalho, Corpus Christi, Independência,
+     N. Sra. Aparecida, Finados, Proclamação, Consciência Negra (desde 2024), véspera de Natal, Natal e último dia do ano;
+     EUA: Ano-Novo, Luther King, Presidents, Sexta-feira Santa, Memorial, Juneteenth, Independência, Labor, Ação de Graças
+     e Natal, com a regra de feriado observado). Antes, "Último pregão (sáb, 05/12)" podia aparecer quando a data de
+     uma cotação vinha em UTC (fechamento de sexta à noite nos EUA = sábado em UTC). */
+  function iso(y, m, d) { return y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0"); }
+  function addDias(s, n) { var q = s.split("-"); return new Date(Date.UTC(+q[0], +q[1] - 1, +q[2], 12) + n * 86400000).toISOString().slice(0, 10); }
+  function diaDaSemana(s) { var q = s.split("-"); return new Date(Date.UTC(+q[0], +q[1] - 1, +q[2], 12)).getUTCDay(); }
+  function pascoa(y) {
+    var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+    var h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    var mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+    return iso(y, mes, dia);
+  }
+  var _fer = {};
+  function feriados(mk, y) {
+    var ch = mk + y;
+    if (_fer[ch]) return _fer[ch];
+    var out = {}, P = pascoa(y);
+    var add = function (s) { out[s] = 1; };
+    if (mk === "B3") {
+      ["01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "12-24", "12-25", "12-31"].forEach(function (md) { add(y + "-" + md); });
+      if (y >= 2024) add(y + "-11-20");
+      add(addDias(P, -48)); add(addDias(P, -47)); add(addDias(P, -2)); add(addDias(P, 60));
+    } else if (mk === "EUA") {
+      var obs = function (s) { var w = diaDaSemana(s); return w === 6 ? addDias(s, -1) : w === 0 ? addDias(s, 1) : s; };
+      var nEsimo = function (mes, wd, n) { var s = iso(y, mes, 1); while (diaDaSemana(s) !== wd) s = addDias(s, 1); return addDias(s, 7 * (n - 1)); };
+      var ultimo = function (mes, wd) { var s = addDias(iso(mes === 12 ? y + 1 : y, mes === 12 ? 1 : mes + 1, 1), -1); while (diaDaSemana(s) !== wd) s = addDias(s, -1); return s; };
+      if (diaDaSemana(iso(y, 1, 1)) !== 6) add(obs(iso(y, 1, 1)));   /* Ano-Novo no sábado não é observado na sexta */
+      add(nEsimo(1, 1, 3)); add(nEsimo(2, 1, 3)); add(addDias(P, -2)); add(ultimo(5, 1));
+      if (y >= 2022) add(obs(iso(y, 6, 19)));
+      add(obs(iso(y, 7, 4))); add(nEsimo(9, 1, 1)); add(nEsimo(11, 4, 4)); add(obs(iso(y, 12, 25)));
+    }
+    _fer[ch] = out;
+    return out;
+  }
+  function ehPregao(mk, s) {
+    if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    var w = diaDaSemana(s);
+    if (w === 0 || w === 6) return false;
+    if (mk === "B3" || mk === "EUA") return !feriados(mk, +s.slice(0, 4))[s];
+    return true;
+  }
+  function pregaoAnterior(mk, s) { var d = addDias(s, -1), n = 0; while (!ehPregao(mk, d) && n++ < 15) d = addDias(d, -1); return d; }
+  /* último pregão do mercado em "agora": hoje, se hoje tem pregão e ele já abriu; senão, o pregão anterior */
+  function ultimoPregaoDe(mk, agora) {
+    var m = MERCADOS[mk];
+    if (!m || m.h24 || m.fx) return null;
+    var p = partes(m.tz, agora instanceof Date ? agora : new Date(agora || Date.now()));
+    if (!p) return null;
+    if (ehPregao(mk, p.data) && p.hm >= m.ab) return p.data;
+    return pregaoAnterior(mk, p.data);
+  }
+  /* data de uma cotação levada para um pregão real: nunca depois do último pregão, nunca fim de semana ou feriado */
+  function dataDoPregao(mk, d, agora) {
+    if (!d || !MERCADOS[mk] || MERCADOS[mk].h24 || MERCADOS[mk].fx) return d || null;
+    var ult = ultimoPregaoDe(mk, agora);
+    var x = ult && d > ult ? ult : d;
+    if (!ehPregao(mk, x)) x = pregaoAnterior(mk, x);
+    return x;
+  }
   function mercadoAberto(id, agora) {
     var m = MERCADOS[id];
     if (!m) return { aberto: false, data: "" };
     var p = partes(m.tz, agora instanceof Date ? agora : new Date(agora || Date.now()));
     if (!p) return { aberto: false, data: "" };
     if (m.h24) return { aberto: true, data: p.data };
-    var util = p.wd !== "Sat" && p.wd !== "Sun";
+    var util = p.wd !== "Sat" && p.wd !== "Sun" && (m.fx || ehPregao(id, p.data));
     return { aberto: !!(util && p.hm >= m.ab && p.hm < m.fe), data: p.data };
   }
   function statusMercado(agora) {
@@ -178,6 +240,20 @@
   }
 
   /* ---------- leitura das fontes ---------- */
+  /* "2026-12-04" fica como está; com hora e fuso ("2026-12-05T01:00:00.000+0000") vira a data de São Paulo — o
+     fechamento de sexta nos EUA (16h ET) é sexta aqui, mas sábado em UTC. */
+  function dataLocalDe(t) {
+    var s = String(t || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    var m = s.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/);
+    if (m) {
+      var off = m[5] === "Z" ? "+00:00" : m[5].length === 5 ? m[5].slice(0, 3) + ":" + m[5].slice(3) : m[5];
+      var ts = Date.parse(m[1] + "T" + m[2] + ":" + m[3] + ":" + (m[4] || "00") + off);
+      if (isFinite(ts)) { var p = partes("America/Sao_Paulo", new Date(ts)); if (p) return p.data; }
+    }
+    var d = s.slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
+  }
   function parseCNBC(json) {
     var out = {};
     var lista = json && json.FormattedQuoteResult && json.FormattedQuoteResult.FormattedQuote;
@@ -188,7 +264,7 @@
       var p = num(q.last), ch = num(q.change);
       if (!(p > 0)) return;
       var prev = isFinite(ch) ? p - ch : num(q.previous_day_closing);
-      var d = String(q.last_time || "").slice(0, 10);
+      var d = dataLocalDe(q.last_time);
       out[String(q.symbol || "").toUpperCase()] = { p: p, prev: prev > 0 ? prev : null, d: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null, moeda: q.currencyCode || null, f: "CNBC" };
     });
     return out;
@@ -296,14 +372,14 @@
       var vivo = it.q * preco;
       var ant = q.prev > 0 ? it.q * q.prev * mn[1] * (fx.prev > 0 ? fx.prev : fx.p) : vivo;
       x.vivo = round2(vivo); x.hoje = round2(vivo - ant); x.pct = ant > 0 ? round2((vivo / ant - 1) * 100) : 0;
-      x.precoOrig = q.p * mn[1]; x.moedaCot = mn[0]; x.d = q.d || null;
+      x.precoOrig = q.p * mn[1]; x.moedaCot = mn[0]; x.d = q.d ? dataDoPregao(it.mk, q.d, agora) : null;
       var ma = it.mk ? mercadoAberto(it.mk, agora) : { aberto: false, data: "" };
       x.status = ma.aberto && (!q.d || q.d === ma.data) ? "aovivo" : "fechado";
       if (MERCADOS[it.mk] && MERCADOS[it.mk].h24) x.status = "aovivo";
       r.delta += vivo - it.v; r.hoje += vivo - ant; r.cotados++; r.valorVivo += vivo;
       r.fontes[q.f] = 1; if (fx.f) r.fontes[fx.f] = 1;
       r.mercadosUsados[it.mk] = 1;
-      if (q.d && it.mk && (!r.datas[it.mk] || q.d > r.datas[it.mk])) r.datas[it.mk] = q.d;
+      if (x.d && it.mk && (!r.datas[it.mk] || x.d > r.datas[it.mk])) r.datas[it.mk] = x.d;
       return x;
     });
     r.delta = round2(r.delta); r.hoje = round2(r.hoje); r.valorVivo = round2(r.valorVivo); r.valorDiario = round2(r.valorDiario);
@@ -317,6 +393,12 @@
     r.aberto = lista.some(function (x) { return x.status === "aovivo" && !(MERCADOS[x.mk] && MERCADOS[x.mk].h24); });
     var ds = Object.keys(r.datas).filter(function (k) { return k !== "CRIPTO" && k !== "FX"; }).map(function (k) { return r.datas[k]; }).sort();
     r.ultimoPregao = ds.length ? ds[ds.length - 1] : null;
+    /* v585: cotação sem data (B3 de reserva) não inventa dia: usa o último pregão real do mercado */
+    if (!r.ultimoPregao) {
+      var mks = Object.keys(r.mercadosUsados).filter(function (k) { return MERCADOS[k] && !MERCADOS[k].h24 && !MERCADOS[k].fx; });
+      var ups = mks.map(function (k) { return ultimoPregaoDe(k, agora); }).filter(Boolean).sort();
+      r.ultimoPregao = ups.length ? ups[ups.length - 1] : null;
+    }
     r.temCotacao = r.cotados > 0;
     return r;
   }
@@ -347,6 +429,8 @@
   }
   function textos(r, atualizadoEm, agora) {
     if (!r || !r.temCotacao) return null;
+    /* v585: trava final — o rótulo nunca mostra sábado/domingo (mesmo com um resultado antigo guardado) */
+    if (r.ultimoPregao && /^\d{4}-\d{2}-\d{2}$/.test(r.ultimoPregao)) { var _w = diaDaSemana(r.ultimoPregao); if (_w === 0 || _w === 6) r = Object.assign({}, r, { ultimoPregao: addDias(r.ultimoPregao, _w === 6 ? -1 : -2) }); }
     var valor = (r.hoje >= 0 ? "+" : "−") + fmtBRL(r.hoje) + " (" + fmtPct(r.hojePct) + ")";
     var rotulo = r.aberto ? "Hoje" : "Último pregão" + (r.ultimoPregao ? " (" + diaSemana(r.ultimoPregao) + ")" : "");
     var quando = atualizadoEm ? "atualizado " + haQuanto(atualizadoEm, agora) + " (" + hhmm(atualizadoEm) + ")" : "";
@@ -472,6 +556,7 @@
     TRAVA: TRAVA, MERCADOS: MERCADOS,
     classificar: classificar, indexadorRF: indexadorRF, posicoesParaPortal: posicoesParaPortal,
     statusMercado: statusMercado, mercadoAberto: mercadoAberto,
+    ehPregao: ehPregao, feriados: feriados, ultimoPregaoDe: ultimoPregaoDe, dataDoPregao: dataDoPregao, dataLocalDe: dataLocalDe, pascoa: pascoa,
     parseCNBC: parseCNBC, parseB3: parseB3, parseAwesome: parseAwesome, parseCoinGecko: parseCoinGecko, parseSGS: parseSGS,
     calcularVivo: calcularVivo, textos: textos, haQuanto: haQuanto, diaSemana: diaSemana,
     fmtBRL: fmtBRL, fmtPct: fmtPct, fmtMoeda: fmtMoeda,

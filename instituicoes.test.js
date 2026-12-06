@@ -40,7 +40,7 @@ eq("aba Instituições existe", idxUso > idxCD, true);
 eq("aba Instituições ainda chama normI", html.slice(idxUso, idxUso + 400).indexOf("normI(a.inst)") >= 0, true);
 
 var swv = (html.match(/var CV_VERSAO="(\d+)"/) || [])[1];
-eq("CV_VERSAO 584", swv, "584");
+eq("CV_VERSAO 585", swv, "585");
 
 if (falhas) { console.error(falhas + " falha(s)"); process.exit(1); }
 console.log("todos os testes de instituições passaram");
