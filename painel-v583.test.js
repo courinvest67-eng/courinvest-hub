@@ -144,11 +144,12 @@ truth("não leva txGestao nem feeFixo", doc.txGestao == null && doc.feeFixo == n
 truth("cabe com folga", js.length < 80000);
 
 /* ---------- versão e interface ---------- */
-eq("CV_VERSAO 583", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "583");
-eq("SW_VERSION 583", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "583");
-eq("familia-core 583", FC.VERSAO, "583");
-truth("?v=583 nos scripts do núcleo", (html.match(/<script src="[a-z-]+\.js\?v=583"><\/script>/g) || []).length >= 8 && !/<script src="[a-z-]+\.js\?v=582"/.test(html));
-truth("Novidades menciona v583", /v583: /.test(html));
+eq("CV_VERSAO 584", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "584");
+eq("SW_VERSION 584", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "584");
+eq("familia-core 584", FC.VERSAO, "584");
+truth("?v=584 nos scripts do núcleo", (html.match(/<script src="[a-z-]+\.js\?v=584"><\/script>/g) || []).length >= 8 && !/<script src="[a-z-]+\.js\?v=583"/.test(html));
+truth("Novidades menciona v584", /v584: /.test(html));
+truth("Novidades ainda menciona v583", /v583: /.test(html));
 
 /* Ocultar valores: esconde R$ e % que são fatia de um total; a rentabilidade da carteira (vs CDI/IPCA/Ibovespa e % no mês) permanece. */
 var iniP = html.indexOf("function PainelCliente(");
