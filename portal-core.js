@@ -974,6 +974,135 @@
     return o;
   }
 
+
+  /* v583: o que o painel pode mostrar além de patrimônio, mês e caixinhas.
+     Tudo já vem calculado e limpo: sem taxa, sem custo, sem DoC, sem palavras internas. */
+
+  var PALAVRA_INTERNA = /gorila|importad|\bextrato\b|\bdifere\b|\bfee\b|saldo\s+parado|dividend on cost|custo de aquisi|preco medio|preço médio/i;
+
+  function contemPalavraInterna(valor) {
+    return PALAVRA_INTERNA.test(typeof valor === "string" ? valor : JSON.stringify(valor || ""));
+  }
+
+  /* Identifica o período do relatório: 12 meses antes de "mês", para "12 meses" não virar mês. */
+  function chavePeriodoRent(p) {
+    var s = fold(p && p.p);
+    if (!s) return "";
+    if (s === "12m" || s === "12 m" || /^\s*12\s*m/.test(s) || s.indexOf("12 mes") >= 0 || s.indexOf("ultimos 12") >= 0 || s.indexOf("ultimo 12") >= 0) return "12m";
+    if (s === "ano" || s === "ytd" || s.indexOf("no ano") >= 0 || s.indexOf("este ano") >= 0 || s.indexOf("ano atual") >= 0 || s === "year" || s.indexOf("year to date") >= 0) return "ano";
+    if (s === "mes" || s.indexOf("mes atual") >= 0 || s.indexOf("ultimo mes") >= 0 || s.indexOf("ltimo m") >= 0
+      || s === "1m" || s === "1 m" || s.indexOf("1 mes") >= 0 || s === "mtd" || s.indexOf("mtd") >= 0 || s.indexOf("no mes") >= 0) return "mes";
+    return "";
+  }
+
+  var ROTULO_PERIODO = { mes: "Neste mês", ano: "No ano", "12m": "Em 12 meses" };
+
+  function rentabilidadeParaPortal(gorilaRent) {
+    var periods = (gorilaRent && gorilaRent.periods) || [];
+    var by = { mes: null, ano: null, "12m": null };
+    periods.forEach(function (p) {
+      var k = chavePeriodoRent(p);
+      if (!k || by[k]) return;
+      if (typeof p.rent !== "number" || !isFinite(p.rent)) return;
+      var row = { chave: k, rotulo: ROTULO_PERIODO[k], carteira: round2(p.rent * 100) };
+      if (typeof p.cdi === "number" && isFinite(p.cdi)) row.cdi = round2(p.cdi * 100);
+      if (typeof p.ipca === "number" && isFinite(p.ipca)) row.ipca = round2(p.ipca * 100);
+      if (typeof p.ibov === "number" && isFinite(p.ibov)) row.ibov = round2(p.ibov * 100);
+      by[k] = row;
+    });
+    var periodos = ["mes", "ano", "12m"].map(function (k) { return by[k]; }).filter(Boolean);
+    return periodos.length ? { periodos: periodos } : null;
+  }
+
+  function itemProventoPortal(p) {
+    if (!p) return null;
+    var nome = redigir(p.nome || p.ativo || p.ticker || "Provento").slice(0, 80) || "Provento";
+    var data = String(p.data || p.dataPagamento || "").slice(0, 10);
+    var valor = round2(p.valor);
+    if (!(valor > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return null;
+    var out = { nome: nome, data: data, valor: valor };
+    if (p.mercado === "EUA" || p.mercado === "BR") out.mercado = p.mercado;
+    return out;
+  }
+
+  function proventosParaPortal(kpi, itens) {
+    kpi = kpi || {};
+    var lista = (itens || []).map(itemProventoPortal).filter(Boolean).slice(0, 24);
+    var dy = {
+      brasil: { pct: round2(kpi.dyBR || 0), base: round2(kpi.patBR || 0), recebido: round2(kpi.recebidoBR || 0), rotuloBase: "patrimônio em renda variável no Brasil" },
+      eua: { pct: round2(kpi.dyEXT || 0), base: round2(kpi.patEXTTotal || 0), recebido: round2(kpi.recebidoEXTTotal || 0), rotuloBase: "patrimônio em dólar no exterior" },
+      consolidado: { pct: round2(kpi.dy || 0), base: round2(kpi.pat || 0), recebido: round2(kpi.recebido || 0), rotuloBase: "patrimônio em renda variável (Brasil e exterior)" }
+    };
+    var recebido = round2(kpi.recebido || 0);
+    if (!(recebido > 0) && !lista.length && !(dy.brasil.base > 0) && !(dy.eua.base > 0)) return null;
+    return { recebido12m: recebido, dy: dy, itens: lista };
+  }
+
+  var JANELA_VENC_DIAS = 366;
+  function vencimentosParaPortal(cliente, opts) {
+    opts = opts || {};
+    var VC = opts.VencCore || (typeof VencCore !== "undefined" ? VencCore : (typeof globalThis !== "undefined" ? globalThis.VencCore : null));
+    if (!VC || !VC.coletarItens) return [];
+    var hoje = opts.hoje || null;
+    var brutos = VC.coletarItens([cliente], opts.ativosMap || null, hoje);
+    var out = [];
+    (brutos || []).forEach(function (v) {
+      if (!v || v.saiuDaCarteira) return;
+      if (v.status === "reinvestido") return;
+      if (v.dias == null || v.dias < 0 || v.dias > JANELA_VENC_DIAS) return;
+      if (!(+v.valor > 0)) return;
+      var nome = redigir(v.ativo || v.nome || "Investimento").slice(0, 80) || "Investimento";
+      var inst = redigir(v.inst || "").slice(0, 40);
+      var data = String(v.vencIso || v.data || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return;
+      out.push({ nome: nome, inst: inst, data: data, valor: round2(v.valor) });
+    });
+    out.sort(function (a, b) { return a.data.localeCompare(b.data) || b.valor - a.valor; });
+    return out.slice(0, 24);
+  }
+
+  function evolucaoParaPortal(historico, pontoAtual) {
+    var mapa = {};
+    ((historico || []).concat(pontoAtual ? [pontoAtual] : [])).forEach(function (h) {
+      if (!h) return;
+      var ym = String(h.ym || "").slice(0, 7);
+      var valor = h.pat != null ? +h.pat : +h.valor;
+      if (!/^\d{4}-\d{2}$/.test(ym) || !isFinite(valor) || valor <= 0) return;
+      mapa[ym] = round2(valor);
+    });
+    var pontos = Object.keys(mapa).sort().map(function (ym) { return { ym: ym, valor: mapa[ym] }; });
+    if (pontos.length > 36) pontos = pontos.slice(pontos.length - 36);
+    return pontos.length >= 2 ? pontos : [];
+  }
+
+  function relatoriosParaPortal(relatorios) {
+    var src = relatorios || {};
+    var lista = Array.isArray(src) ? src : Object.keys(src).map(function (k) { return Object.assign({ mes: k }, src[k]); });
+    var out = [];
+    lista.forEach(function (r) {
+      if (!r || !r.publicado) return;
+      var url = String(r.pdfUrl || r.url || "");
+      if (!/^https:\/\//i.test(url)) return;
+      var mes = String(r.mes || "").slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mes)) return;
+      out.push({
+        mes: mes,
+        nome: String(r.mesNome || rotuloMes(mes)).slice(0, 40),
+        url: url.slice(0, 500),
+        em: r.dtPublicacao ? String(r.dtPublicacao).slice(0, 24) : null
+      });
+    });
+    out.sort(function (a, b) { return b.mes.localeCompare(a.mes); });
+    return out.slice(0, 24);
+  }
+
+  function fontePatrimonioPortal(fonte) {
+    var s = String(fonte || "").trim();
+    if (!s || PALAVRA_INTERNA.test(s) || /gorila|importa/i.test(s)) return null;
+    if (/consolidado|rel\.?\s*mensal|carteira/i.test(s)) return "Carteira";
+    return redigir(s).slice(0, 40) || null;
+  }
+
   function projetarPortal(cliente, extra) {
     extra = extra || {};
     var c = cliente || {};
@@ -987,7 +1116,7 @@
     var pat = extra.patrimonioTotal != null ? round2(extra.patrimonioTotal) : round2(c.patGorila || c.pat || 0);
     var rent = extra.rent || null;
     var dados = extra.dadosAte || null;
-    return {
+    var doc = {
       acessoAtivo: !!(c.acessoClienteAtivo && email),
       email: email,
       clientId: String(c.id || ""),
@@ -996,7 +1125,6 @@
       patrimonio: {
         total: pat,
         dadosAte: dados && dados.iso ? String(dados.iso).slice(0, 10) : null,
-        fonte: dados && dados.fonte ? String(dados.fonte).slice(0, 40) : null,
         rentMesPct: rent && rent.gorila && typeof rent.v === "number" ? round2(rent.v) : null,
         rentEstimado: !!(rent && rent.estimado),
         alocacao: extra.alocacao || alocacaoDeAtivos(c._ativosImport),
@@ -1008,6 +1136,19 @@
       objetivos: avaliarObjetivos(c).map(objetivoParaPortal),
       formulaAporteObjetivo: "aporte mensal sem rendimento = (valor-alvo − valor atual) ÷ meses restantes"
     };
+    var rentab = extra.rentabilidade || rentabilidadeParaPortal(extra.gorilaRent || c._gorilaRent);
+    if (rentab && rentab.periodos && rentab.periodos.length) doc.rentabilidade = rentab;
+    var prov = extra.proventos || null;
+    if (prov && !prov.dy && extra.kpisRendaPassiva) prov = proventosParaPortal(extra.kpisRendaPassiva, extra.itensProventos);
+    if (prov && (prov.recebido12m > 0 || (prov.itens && prov.itens.length) || (prov.dy && (prov.dy.brasil.base > 0 || prov.dy.eua.base > 0)))) doc.proventos = prov;
+    var venc = extra.vencimentos;
+    if (!venc) venc = vencimentosParaPortal(c, { hoje: extra.hoje, VencCore: extra.VencCore, ativosMap: extra.ativosMap });
+    if (venc && venc.length) doc.vencimentos = venc;
+    var evo = extra.evolucao || evolucaoParaPortal(c.patHistorico, extra.pontoEvolucao);
+    if (evo && evo.length >= 2) doc.evolucao = evo;
+    var rels = extra.relatorios || relatoriosParaPortal(c.particularidades && c.particularidades.relatorios);
+    if (rels && rels.length) doc.relatorios = rels;
+    return doc;
   }
 
   function rotuloMes(ym) {
@@ -1063,6 +1204,15 @@
     dividirAporte: dividirAporte,
     rotuloMes: rotuloMes,
     contemDocumento: contemDocumento,
+    contemPalavraInterna: contemPalavraInterna,
+    chavePeriodoRent: chavePeriodoRent,
+    rentabilidadeParaPortal: rentabilidadeParaPortal,
+    proventosParaPortal: proventosParaPortal,
+    vencimentosParaPortal: vencimentosParaPortal,
+    evolucaoParaPortal: evolucaoParaPortal,
+    relatoriosParaPortal: relatoriosParaPortal,
+    fontePatrimonioPortal: fontePatrimonioPortal,
+    JANELA_VENC_DIAS: JANELA_VENC_DIAS,
     FORMULA: "saldo realizado do mês − despesas do orçamento que ainda não foram lançadas − contas previstas até o fim do mês − reserva mínima − transferências neutras para investimento. O resultado negativo vira zero. Receita que ainda não entrou não entra na conta."
   };
 });

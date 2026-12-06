@@ -139,7 +139,7 @@ var permitido = [/var sp=cvSaldosAlertas\(saldosCC/, /v580: \?saldos=1/, /^\s*if
 var estranhos = usos.filter(function (l) { return !permitido.some(function (re) { return re.test(l); }); });
 eq("saldos só aparecem no Dashboard, na ficha, na página própria e na pré-visualização (nunca no relatório/PDF/portal)", estranhos, []);
 truth("o documento principal não carrega saldos (documento próprio saldos_cc)", html.indexOf('doc("saldos_cc")') > 0 && !/c\.saldosCC|cp\.saldos/.test(html));
-truth("saldos-core.js carregado no index.html", /<script src="saldos-core\.js\?v=582"><\/script>/.test(html));
+truth("saldos-core.js carregado no index.html", /<script src="saldos-core\.js\?v=583"><\/script>/.test(html));
 truth("página, cartão da ficha e alerta do Dashboard ligados", /pg==="saldos" && <SaldosView/.test(html) && /<SaldosFichaCard c=\{c\}\/>/.test(html) && /cvSaldosAlertas\(saldosCC\.estado,clAtivos\)/.test(html));
 
 if (falhas) { console.error("\n" + falhas + " teste(s) falharam"); process.exit(1); }
