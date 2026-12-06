@@ -104,7 +104,7 @@ eq("família: Liberdade só com a renda variável da Lara", avF.filter(function 
 truth("ativos da família levam a carteira de origem", virt._ativosImport.every(function (a) { return a._carteiraId === "m1" || a._carteiraId === "m2"; }));
 var dFam = PC.foraDasCaixinhas(virt.objetivos, virt._ativosImport);
 eq("família: o que é do outro integrante fica fora das caixinhas da Lara", dFam.total, 40000 + 0);
-eq("familia-core 581", FC.VERSAO, "581");
+eq("familia-core 582", FC.VERSAO, "582");
 
 /* código: UI, escopo e textos do painel do cliente */
 var html = fs.readFileSync(__dirname + "/index.html", "utf8");
@@ -119,9 +119,9 @@ truth("trecho das caixinhas do painel existe", ini > 0 && /Caixinhas/.test(trech
 truth("caixinhas do painel sem palavras internas nem taxa", !/gorila|importad|extrato|difere|courinvest|taxa de admin|fee/i.test(trecho.replace(/Courinvest publicar/g, "")));
 truth("sem valor-alvo não mostra 0% nem 'de R$ 0'", /temAlvo\?anel\(/.test(trecho) && /Sem valor-alvo definido/.test(trecho));
 var swv = (html.match(/var CV_VERSAO="(\d+)"/) || [])[1];
-eq("CV_VERSAO 581", swv, "581");
-eq("SW_VERSION 581", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "581");
-truth("?v= 581 em todos os scripts do núcleo", (html.match(/<script src="[a-z-]+\.js\?v=581"><\/script>/g) || []).length >= 8 && !/<script src="[a-z-]+\.js\?v=580"/.test(html));
+eq("CV_VERSAO 582", swv, "582");
+eq("SW_VERSION 582", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "582");
+truth("?v= 582 em todos os scripts do núcleo", (html.match(/<script src="[a-z-]+\.js\?v=582"><\/script>/g) || []).length >= 8 && !/<script src="[a-z-]+\.js\?v=581"/.test(html));
 truth("Novidades menciona v581", /v581: Caixinhas \(objetivos\) com regra automática/.test(html));
 truth("demonstração ?regras=1 usa só dados inventados", /regras=1/.test(html));
 

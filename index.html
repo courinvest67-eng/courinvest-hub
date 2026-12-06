@@ -135,6 +135,10 @@ html[data-theme="light"] table th{color:var(--t2)}
 body.cv-painel-cliente .cv-theme-toggle{display:none!important}
 @keyframes cvSubir{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .cv-sobe{animation:cvSubir .5s ease both}
+@keyframes cvFolhaSobe{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+@keyframes cvFolhaFundo{from{opacity:0}to{opacity:1}}
+.cv-folha{animation:cvFolhaSobe .28s ease both}.cv-folha-fundo{animation:cvFolhaFundo .2s ease both}
+@media (prefers-reduced-motion:reduce){.cv-folha,.cv-folha-fundo{animation:none}}
 /* v565: ponto "ao vivo" */
 .cv-vivo-pulso{animation:cvPulso 1.6s ease-in-out infinite}@keyframes cvPulso{0%,100%{opacity:1}50%{opacity:.35}}
 .cv-barra{height:8px;border-radius:99px;background:#0F766E;transition:width .8s ease}
@@ -283,15 +287,15 @@ document.addEventListener("DOMContentLoaded", function() {
   }, 4000);
 });
 </script>
-<script>var CV_VERSAO="581";</script>
-<script src="couri-core.js?v=581"></script>
-<script src="portal-core.js?v=581"></script>
-<script src="cotacoes-core.js?v=581"></script>
-<script src="vencimentos-core.js?v=581"></script>
-<script src="saldos-core.js?v=581"></script>
-<script src="familia-core.js?v=581"></script>
-<script src="envio-core.js?v=581"></script>
-<script src="relatorio-fontes-core.js?v=581"></script>
+<script>var CV_VERSAO="582";</script>
+<script src="couri-core.js?v=582"></script>
+<script src="portal-core.js?v=582"></script>
+<script src="cotacoes-core.js?v=582"></script>
+<script src="vencimentos-core.js?v=582"></script>
+<script src="saldos-core.js?v=582"></script>
+<script src="familia-core.js?v=582"></script>
+<script src="envio-core.js?v=582"></script>
+<script src="relatorio-fontes-core.js?v=582"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -12977,8 +12981,8 @@ function cvPortalDemoAna(){
       contasPrevistas:[],aportesDespesa:0,aportesNeutro:0,aportesHub:0
     }},
     objetivos:[
-      {id:"demo-res",nome:"Reserva de emergência",icone:"🛟",cor:"#0F766E",prioridade:1,alvo:120000,atual:80000,falta:40000,progresso:66.7,semPrazo:true,mesesRestantes:null,aporteMensal:0,aporteComTaxa:null,vinculos:[{nome:"CDB exemplo",pct:100,valor:80000,ausente:false}]},
-      {id:"demo-via",nome:"Viagem",icone:"✈️",cor:"#0369A1",prioridade:2,alvo:120000,atual:75000,falta:45000,progresso:62.5,semPrazo:false,mesesRestantes:24,aporteMensal:1875,aporteComTaxa:1013.18,vinculos:[{nome:"Tesouro exemplo",pct:50,valor:75000,ausente:false}]}
+      {id:"demo-res",nome:"Reserva de emergência",icone:"🛟",cor:"#0F766E",prioridade:1,alvo:120000,atual:80000,falta:40000,progresso:66.7,semPrazo:true,mesesRestantes:null,aporteMensal:0,aporteComTaxa:null,detalhe:[{nome:"CDB exemplo",inst:"Banco Exemplo",classe:"Renda Fixa",valor:80000,pct:100}]},
+      {id:"demo-via",nome:"Viagem",icone:"✈️",cor:"#0369A1",prioridade:2,alvo:120000,atual:75000,falta:45000,progresso:62.5,semPrazo:false,mesesRestantes:24,aporteMensal:1875,aporteComTaxa:1013.18,detalhe:[{nome:"Tesouro exemplo",inst:"Banco Exemplo",classe:"Renda Fixa",valor:75000,pct:50}]}
     ],
     formulaAporteObjetivo:"aporte mensal sem rendimento = (valor-alvo − valor atual) ÷ meses restantes"
   };
@@ -13074,6 +13078,16 @@ function PainelCliente(props){
   const[catAberta,sCatAberta]=useState("");
   const[vistaInv,sVistaInv]=useState("instituicao");
   const[instAberta,sInstAberta]=useState("");
+  /* v582: caixinha aberta (detalhamento dos investimentos do objetivo) */
+  const[caixaAberta,sCaixaAberta]=useState("");
+  useEffect(function(){
+    if(!caixaAberta)return;
+    var onKey=function(e){if(e.key==="Escape")sCaixaAberta("");};
+    window.addEventListener("keydown",onKey);
+    var antes=document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    return function(){window.removeEventListener("keydown",onKey);document.body.style.overflow=antes;};
+  },[caixaAberta]);
   useEffect(function(){
     document.body.classList.add("cv-painel-cliente");
     if(!props.docFixo){try{localStorage.removeItem("courinvest_data_v1");localStorage.removeItem("courinvest_pending_v1");}catch(e){}}
@@ -13297,7 +13311,7 @@ function PainelCliente(props){
               <div style={{fontSize:16,fontWeight:800}}>Caixinhas</div>
               <div style={{fontSize:13,color:"#6B7280",margin:"2px 0 8px"}}>Cada objetivo no seu ritmo.</div>
               {(doc.objetivos||[]).length===0&&<div style={{padding:18,borderRadius:16,background:"#F9FAFB",color:"#6B7280",textAlign:"center"}}>Suas caixinhas aparecem aqui quando a Courinvest publicar os objetivos.</div>}
-              {(doc.objetivos||[]).map(function(g){var temAlvo=g.alvo>0;return <div key={g.id||g.nome} style={{display:"flex",gap:12,padding:"12px 0",borderTop:"1px solid #F3F4F6",alignItems:"center"}}>
+              {(doc.objetivos||[]).map(function(g){var temAlvo=g.alvo>0;return <button type="button" className="cv-caixinha" id={"cv-caixinha-"+(g.id||g.nome)} key={g.id||g.nome} aria-haspopup="dialog" aria-label={"Ver os investimentos de "+g.nome} onClick={function(){sCaixaAberta(g.id||g.nome);}} style={{display:"flex",gap:12,padding:"12px 4px",margin:0,width:"100%",border:"none",borderTop:"1px solid #F3F4F6",background:"transparent",font:"inherit",color:"inherit",textAlign:"left",cursor:"pointer",alignItems:"center",borderRadius:12}}>
                 {temAlvo?anel(g.progresso,g.cor):<div aria-hidden="true" style={{width:72,height:72,borderRadius:99,border:"7px solid "+(g.cor||"#0F766E"),opacity:.85,display:"flex",alignItems:"center",justifyContent:"center",fontSize:24,boxSizing:"border-box",flex:"0 0 auto"}}>{g.icone||"🎯"}</div>}
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontWeight:800}}>{g.icone||"🎯"} {g.nome}</div>
@@ -13305,9 +13319,55 @@ function PainelCliente(props){
                   {temAlvo&&<div style={{fontSize:12,color:"#6B7280",marginTop:2}}>Falta {money(g.falta)} · {g.semPrazo?"sem prazo":g.mesesRestantes+" meses"}</div>}
                   {!temAlvo&&<div style={{fontSize:12,color:"#6B7280",marginTop:2}}>Sem valor-alvo definido</div>}
                   {temAlvo&&!g.semPrazo&&<div style={{fontSize:12,color:"#0F766E",fontWeight:700,marginTop:2}}>Sugerido {money(g.aporteMensal)}/mês, sem rendimento</div>}
+                  <div style={{fontSize:12,color:"#0F766E",fontWeight:700,marginTop:4}}>Ver investimentos ›</div>
                 </div>
-              </div>;})}
+              </button>;})}
             </div>
+            {caixaAberta&&(function(){
+              var g=(doc.objetivos||[]).filter(function(x){return (x.id||x.nome)===caixaAberta;})[0];
+              if(!g)return null;
+              var lista=g.detalhe||[];
+              var total=lista.reduce(function(t,x){return t+(x.valor||0);},0);
+              var folha=<div className="cv-folha-fundo" id="cv-detalhe-caixinha-fundo" onClick={function(){sCaixaAberta("");}} style={{position:"fixed",inset:0,zIndex:100001,background:"rgba(17,24,39,.45)",display:"flex",alignItems:largo?"center":"flex-end",justifyContent:"center"}}>
+                <div className="cv-folha" id="cv-detalhe-caixinha" role="dialog" aria-modal="true" aria-label={"Investimentos de "+g.nome} onClick={function(e){e.stopPropagation();}} style={{background:"#fff",width:"100%",maxWidth:560,maxHeight:largo?"82vh":"88vh",display:"flex",flexDirection:"column",borderRadius:largo?24:"24px 24px 0 0",boxShadow:"0 -8px 40px rgba(17,24,39,.22)",fontFamily:"Outfit,system-ui,sans-serif",color:"#111827",overflow:"hidden"}}>
+                  {!largo&&<div aria-hidden="true" style={{width:42,height:5,borderRadius:99,background:"#D1D5DB",margin:"10px auto 0",flex:"0 0 auto"}}/>}
+                  <div style={{display:"flex",alignItems:"flex-start",gap:12,padding:"16px 18px 12px",flex:"0 0 auto"}}>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{fontSize:12,fontWeight:800,letterSpacing:1.2,color:g.cor||"#0F766E"}}>CAIXINHA</div>
+                      <div style={{fontSize:20,fontWeight:800,marginTop:2}}>{g.icone||"🎯"} {g.nome}</div>
+                      <div style={{fontSize:22,fontWeight:800,marginTop:6,fontFamily:"'JetBrains Mono',monospace"}}>{money(g.atual)}</div>
+                      {g.alvo>0&&<div style={{fontSize:13,color:"#6B7280",marginTop:2}}>de {money(g.alvo)} · {String(g.progresso).replace(".",",")}% da meta</div>}
+                    </div>
+                    <button type="button" id="cv-fechar-caixinha" aria-label="Fechar" onClick={function(){sCaixaAberta("");}} style={{flex:"0 0 auto",width:40,height:40,borderRadius:99,border:"none",background:"#F3F4F6",color:"#374151",fontSize:22,lineHeight:1,cursor:"pointer"}}>×</button>
+                  </div>
+                  <div style={{overflowY:"auto",WebkitOverflowScrolling:"touch",padding:"0 18px 6px",flex:"1 1 auto"}}>
+                    <div style={{fontSize:13,fontWeight:800,color:"#374151",padding:"6px 0"}}>Investimentos desta caixinha</div>
+                    {lista.length===0&&<div style={{padding:16,borderRadius:16,background:"#F9FAFB",color:"#6B7280",textAlign:"center",fontSize:13,lineHeight:1.5}}>{g.valorManual?"O valor desta caixinha é acompanhado pela Courinvest.":"Os investimentos desta caixinha aparecem aqui depois da próxima atualização da Courinvest."}</div>}
+                    {lista.map(function(it,i){
+                      var parte=total>0?Math.round((it.valor||0)/total*1000)/10:0;
+                      var sub=[it.inst,it.classe].filter(Boolean).join(" · ");
+                      return <div key={it.nome+"|"+it.inst+"|"+i} style={{padding:"11px 0",borderTop:i?"1px solid #F3F4F6":"1px solid #F3F4F6"}}>
+                        <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"baseline"}}>
+                          <span style={{fontSize:14,fontWeight:800,minWidth:0,overflowWrap:"anywhere"}}>{it.nome}</span>
+                          <span style={{fontSize:14,fontWeight:800,whiteSpace:"nowrap",fontFamily:"'JetBrains Mono',monospace"}}>{money(it.valor)}</span>
+                        </div>
+                        {sub&&<div style={{fontSize:12,color:"#6B7280",marginTop:2}}>{sub}</div>}
+                        <div style={{height:5,background:"#EEF0F2",borderRadius:99,marginTop:7}}><div style={{width:parte+"%",background:g.cor||"#0F766E",height:5,borderRadius:99,opacity:.85}}/></div>
+                        <div style={{display:"flex",justifyContent:"space-between",gap:8,marginTop:4,fontSize:11,color:"#6B7280"}}>
+                          <span>{String(parte).replace(".",",")}% da caixinha</span>
+                          {it.pct>0&&it.pct<100&&<span>{String(it.pct).replace(".",",")}% deste investimento</span>}
+                        </div>
+                      </div>;
+                    })}
+                  </div>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,padding:"12px 18px calc(14px + env(safe-area-inset-bottom,0px))",borderTop:"1px solid #E5E7EB",background:"#F9FAFB",flex:"0 0 auto"}}>
+                    <span style={{fontSize:13,fontWeight:800,color:"#374151"}}>Total da caixinha</span>
+                    <span style={{fontSize:16,fontWeight:800,fontFamily:"'JetBrains Mono',monospace"}}>{money(lista.length?total:g.atual)}</span>
+                  </div>
+                </div>
+              </div>;
+              return ReactDOM.createPortal?ReactDOM.createPortal(folha,document.body):folha;
+            })()}
 
             <div className="cv-sobe" style={vivoPortal&&vivoPortal.cotaveis>0?Object.assign({},card,{display:"none"}):card}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:10}}>
@@ -15402,9 +15462,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var fv=cvClienteRelatorio(c);if(!fv)return false;
     /* v571: garante o familia-core.js desta versão antes de montar a família (um arquivo velho em
        cache do navegador junto com o index.html novo somava os ativos da família errado) */
-    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="581")&&!_recarregou&&typeof document!=="undefined"){
+    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="582")&&!_recarregou&&typeof document!=="undefined"){
       sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
-      var _sc=document.createElement("script");_sc.src="familia-core.js?v=581&t="+Date.now();
+      var _sc=document.createElement("script");_sc.src="familia-core.js?v=582&t="+Date.now();
       _sc.onload=_sc.onerror=function(){gerarRelFamilia(tipo,true);};
       document.head.appendChild(_sc);return true;
     }
@@ -45972,7 +46032,9 @@ function cvMontarPreview(){
         {id:"obj_reserva_demo",nome:"Reserva de emergência",icone:"🛟",cor:"#0F766E",alvo:120000,semPrazo:true,prioridade:1,modo:"ativos",mesesCobertura:6,alocacoes:[],ativosVinculados:[],
           regras:[{tipo:"instituicao",valor:"Inter",exceto:["rv","ext"]}]},
         {id:"obj_liberdade_demo",nome:"Liberdade financeira",icone:"🎯",cor:"#7C3AED",alvo:0,semPrazo:true,prioridade:2,modo:"ativos",alocacoes:[],ativosVinculados:[],
-          regras:[{tipo:"classe",valor:"rv"},{tipo:"classe",valor:"ext"}]}
+          regras:[{tipo:"classe",valor:"rv"},{tipo:"classe",valor:"ext"}]},
+        {id:"obj_viagem_demo2",nome:"Viagem",icone:"✈️",cor:"#0369A1",alvo:60000,semPrazo:false,prazoMeses:18,prioridade:3,modo:"ativos",
+          alocacoes:[{chave:"cdb btg 110% cdi",tk:"CDB BTG 110% CDI",nome:"CDB BTG 110% CDI",pct:50}],ativosVinculados:["CDB BTG 110% CDI"]}
       ];
     }
   }
@@ -46881,7 +46943,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"581")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v581: Caixinhas (objetivos) com regra automática. Além de vincular ativo a ativo, cada objetivo pode receber tudo o que está numa instituição (ex.: Inter) e/ou numa classe (renda fixa, renda variável, exterior…). O valor se atualiza sozinho a cada importação da carteira; o vínculo manual continua valendo e vem primeiro. Na ficha (Planejamento › Controle financeiro › Objetivos) aparece quanto do patrimônio ainda está fora das caixinhas. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"582")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v582: Painel do Cliente: cada caixinha agora é clicável e abre o detalhamento dos investimentos que a compõem (nome, instituição, classe, valor da caixinha e, se for parcial, % do investimento), do maior para o menor, com o total igual ao valor da caixinha. Vale para vínculo ativo a ativo e para as regras automáticas. O painel recebe só a lista calculada, nunca as regras; ela é gravada junto com o resto do painel a cada salvamento do Hub (inclui cada importação da carteira). </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v581: Caixinhas (objetivos) com regra automática. Além de vincular ativo a ativo, cada objetivo pode receber tudo o que está numa instituição (ex.: Inter) e/ou numa classe (renda fixa, renda variável, exterior…). O valor se atualiza sozinho a cada importação da carteira; o vínculo manual continua valendo e vem primeiro. Na ficha (Planejamento › Controle financeiro › Objetivos) aparece quanto do patrimônio ainda está fora das caixinhas. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -47224,7 +47286,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '581'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
+  var SW_VERSION = '582'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
