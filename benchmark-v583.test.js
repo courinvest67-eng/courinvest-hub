@@ -139,11 +139,11 @@ eq("benchmark com id desconhecido some", PC.benchmarkParaPortal({ composicao: [{
 
 /* ---------- Hub ---------- */
 var html = fs.readFileSync(__dirname + "/index.html", "utf8");
-truth("index carrega benchmarks-core.js?v=590", /<script src="benchmarks-core\.js\?v=590"><\/script>/.test(html));
+truth("index carrega benchmarks-core.js?v=591", /<script src="benchmarks-core\.js\?v=591"><\/script>/.test(html));
 truth("painel mostra 'Benchmark da sua carteira' e 'Índice principal'", /Benchmark da sua carteira/.test(html) && /Índice principal/.test(html));
 truth("relatório em PDF usa cvBenchPdf", /cvBenchPdf\(c,enr,tipo/.test(html));
 truth("ficha (vs Benchmarks) usa o mesmo benchmark", /cv-ficha-benchmark/.test(html));
-truth("séries: ramo de dados + arquivo do site", /dados-benchmarks\/benchmarks\.json/.test(html) && /"benchmarks\.json\?v=590"/.test(html));
+truth("séries: ramo de dados + arquivo do site", /dados-benchmarks\/benchmarks\.json/.test(html) && /"benchmarks\.json\?v=591"/.test(html));
 var bj = JSON.parse(fs.readFileSync(__dirname + "/benchmarks.json", "utf8"));
 truth("benchmarks.json tem as 6 séries", ["ibov", "ifix", "sp500", "nasdaq", "usdbrl", "cdi"].every(function (k) { return bj.series[k] && bj.series[k].d.length > 200; }));
 truth("benchmarks.json só tem dados de mercado", !/cpf|email|cliente|@/i.test(JSON.stringify(bj).replace(/"fonte":"[^"]*"/g, "")));
