@@ -74,9 +74,9 @@ truth("folha usa portal para fora do card (sem transform pai)", /ReactDOM\.creat
 truth("texto do painel sem palavras internas", !/gorila|importad|extrato|difere|regra|taxa de adm|\bfee\b/i.test(folha + html.slice(html.indexOf('id="cv-meus-objetivos"'), html.indexOf('id="cv-meus-objetivos"') + 3500)));
 truth("painel não lê vinculos", !/g\.vinculos|doc\.objetivos[^;]*vinculos/.test(html.slice(html.indexOf("function PainelCliente"), html.indexOf("function PainelCliente") + 60000)));
 truth("o detalhe sai do mesmo cálculo gravado em portalClientes (cvProjetarPortal)", /col\.doc\(email\)\.set\(doc\)/.test(html) && /doc=cvProjetarPortal\(c\)/.test(html));
-eq("CV_VERSAO 585", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "585");
-eq("SW_VERSION 585", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "585");
-eq("familia-core 585", FC.VERSAO, "585");
+eq("CV_VERSAO 587", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "587");
+eq("SW_VERSION 587", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "587");
+eq("familia-core 587", FC.VERSAO, "587");
 truth("Novidades menciona v582", /v582: Painel do Cliente: cada caixinha agora é clicável/.test(html));
 
 if (falhas) { console.error("\n" + falhas + " teste(s) falharam"); process.exit(1); }

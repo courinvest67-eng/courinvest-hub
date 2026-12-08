@@ -10,10 +10,10 @@ function trecho(ini, fim) { var i = html.indexOf(ini), j = html.indexOf(fim, i +
 var INTERNO = /Gorila|importad|extrato|\bregra|\bD-1\b|robô|planilha/i;
 
 /* versão */
-eq("CV_VERSAO 585", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "585");
-eq("SW_VERSION 585", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "585");
-truth("evolucao-core.js?v=585 carregado", /<script src="evolucao-core\.js\?v=585"><\/script>/.test(html));
-eq("EvolCore 585", E.VERSAO, "585");
+eq("CV_VERSAO 587", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "587");
+eq("SW_VERSION 587", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "587");
+truth("evolucao-core.js?v=587 carregado", /<script src="evolucao-core\.js\?v=587"><\/script>/.test(html));
+eq("EvolCore 587", E.VERSAO, "587");
 truth("Novidades menciona v585", /v585: /.test(html));
 
 /* gráfico */
