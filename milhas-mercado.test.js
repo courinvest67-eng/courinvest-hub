@@ -125,8 +125,8 @@ col("portalClientes")["sem@exemplo.com"] = { nome: "Sem milhas", acessoAtivo: tr
   truth("regras do Firestore não mencionam milhas", !/milhas/i.test(fs.readFileSync(__dirname + "/firestore.rules", "utf8")));
 
   /* index.html */
-  truth("versão 590", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1] === "590" && (html.match(/var SW_VERSION = '(\d+)'/) || [])[1] === "590");
-  truth("núcleo carregado antes do portal-core", html.indexOf("milhas-mercado-core.js?v=590") > 0 && html.indexOf("milhas-mercado-core.js?v=590") < html.indexOf("portal-core.js?v=590"));
+  truth("versão 591", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1] === "591" && (html.match(/var SW_VERSION = '(\d+)'/) || [])[1] === "591");
+  truth("núcleo carregado antes do portal-core", html.indexOf("milhas-mercado-core.js?v=591") > 0 && html.indexOf("milhas-mercado-core.js?v=591") < html.indexOf("portal-core.js?v=591"));
   truth("Hub só lê workspaces/milhas_mercado", /collection\("workspaces"\)\.doc\("milhas_mercado"\)\.get\(\)/.test(html) && !/doc\("milhas_mercado"\)\.set/.test(html));
   var ini = html.indexOf("/* v590: mini gestão de milhas — VALOR DE MERCADO."), fim = html.indexOf('id="cv-painel-relatorios"', ini);
   var bloco = html.slice(ini, fim);

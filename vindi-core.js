@@ -132,11 +132,21 @@
 
   function fold(s) { return str(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); }
 
-  /* Casa o cliente da Vindi com a ficha do Hub: e-mail exato primeiro, depois nome (função do Hub,
-     a mesma trava de nome das importações). Mais de uma ficha possível -> não casa (ambíguo). */
+  /* Casa o cliente da Vindi com a ficha do Hub: vínculo explícito gravado na ficha primeiro (id do cliente na
+     Vindi em c.vindiClienteIds, ou o nome como está na Vindi em c.vindiNomes), depois e-mail exato, depois nome
+     (função do Hub, a mesma trava de nome das importações). Mais de uma ficha possível -> não casa (ambíguo). */
+  function listaVinculo(v) { return (Array.isArray(v) ? v : (v == null || v === "" ? [] : [v])); }
+  function ambiguo(hits) { return { ambiguo: true, candidatos: hits.map(function (c) { return c.nome; }) }; }
   function casarCliente(cli, clientes, bateNome) {
     cli = cli || {};
     var lista = (clientes || []).filter(function (c) { return c && c.id && !c._excluido; });
+    /* v591: vínculo explícito pelo id do cliente na Vindi */
+    var vid = str(cli.id);
+    if (vid) {
+      var porId = lista.filter(function (c) { return listaVinculo(c.vindiClienteIds).some(function (x) { return str(x) === vid; }); });
+      if (porId.length === 1) return { id: porId[0].id, nome: porId[0].nome, por: "vinculo" };
+      if (porId.length > 1) return ambiguo(porId);
+    }
     var em = str(cli.email).toLowerCase();
     if (em) {
       var porEmail = lista.filter(function (c) {
@@ -146,10 +156,15 @@
     }
     var nome = str(cli.nome);
     if (!nome) return null;
+    /* v591: vínculo explícito pelo nome como está na Vindi (c.vindiNomes) — comparação exata após normalizar */
+    var nv = fold(nome);
+    var porAlias = lista.filter(function (c) { return listaVinculo(c.vindiNomes).some(function (x) { return !!nv && fold(x) === nv; }); });
+    if (porAlias.length === 1) return { id: porAlias[0].id, nome: porAlias[0].nome, por: "vinculo" };
+    if (porAlias.length > 1) return ambiguo(porAlias);
     var bate = typeof bateNome === "function" ? bateNome : function (n, c) { return fold(n) === fold(c.nome); };
     var hits = lista.filter(function (c) { try { return !!bate(nome, c); } catch (e) { return false; } });
     if (hits.length === 1) return { id: hits[0].id, nome: hits[0].nome, por: "nome" };
-    if (hits.length > 1) return { ambiguo: true, candidatos: hits.map(function (c) { return c.nome; }) };
+    if (hits.length > 1) return ambiguo(hits);
     return null;
   }
 
@@ -206,6 +221,6 @@
   function mesSeguinte(mes) { var p = mes.split("-"); var y = +p[0], m = +p[1] + 1; if (m > 12) { m = 1; y++; } return y + "-" + String(m).padStart(2, "0"); }
   function mesAtual(d) { return dataSP((d || new Date()).toISOString()).slice(0, 7); }
 
-  return { VERSAO: "590", TIPOS: TIPOS, normalizarEvento: normalizarEvento, dataSP: dataSP, docDoMes: docDoMes,
+  return { VERSAO: "591", TIPOS: TIPOS, normalizarEvento: normalizarEvento, dataSP: dataSP, docDoMes: docDoMes,
     casarCliente: casarCliente, resumoMes: resumoMes, usaVindi: usaVindi, mesAnterior: mesAnterior, mesSeguinte: mesSeguinte, mesAtual: mesAtual };
 });

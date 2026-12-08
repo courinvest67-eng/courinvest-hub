@@ -1,4 +1,4 @@
-/* Teste do VindiCore (v590). Só dados inventados. Rodar: node vindi-core.test.js */
+/* Teste do VindiCore (v591). Só dados inventados. Rodar: node vindi-core.test.js */
 var V = require("./vindi-core.js");
 var falhas = 0;
 function eq(nome, a, b) { if (JSON.stringify(a) !== JSON.stringify(b)) { falhas++; console.error("FALHOU " + nome + ": " + JSON.stringify(a) + " != " + JSON.stringify(b)); } else console.log("ok " + nome); }
@@ -51,7 +51,28 @@ mapa[pagoDepois.k] = pagoDepois;
 var res2 = V.resumoMes(mapa, clientes);
 eq("recusa resolvida quando a fatura é paga", [res2.rejeitados[0].resolvida, res2.recusasAbertas, res2.aguardando.length], [true, 0, 0]);
 eq("evento repetido não duplica (mesma chave)", V.normalizarEvento({ event: { type: "bill_paid", created_at: "2026-12-03T10:00:01-03:00", data: { bill: { id: 111, amount: "510.0", charges: [] } } } }).k, "pago_111");
+/* v591: vínculo explícito na ficha (vindiNomes / vindiClienteIds). Só dados inventados. */
+var fichasAlias = [
+  { id: "p1", nome: "Bel Principal", grupoFamiliarNome: "Família Bel&Caio", vindiNomes: ["Beltrana Souza Exemplo Lima"] },
+  { id: "p2", nome: "Beltrana Exemploo", grupoFamiliarNome: "Família Bel&Caio" },
+  { id: "p3", nome: "Caio Exemplo", grupoFamiliarNome: "Família Bel&Caio" }
+];
+eq("alias vindiNomes casa com a ficha", V.casarCliente({ nome: "Beltrana Souza Exemplo Lima", email: "" }, fichasAlias), { id: "p1", nome: "Bel Principal", por: "vinculo" });
+eq("alias ignora acento/maiúscula/pontuação", V.casarCliente({ nome: "BÉLTRANA  souza-exemplo lima", email: "" }, fichasAlias), { id: "p1", nome: "Bel Principal", por: "vinculo" });
+eq("alias é exato: nome parecido não casa", V.casarCliente({ nome: "Beltrana Souza", email: "" }, fichasAlias), null);
+eq("alias como texto (não lista) também vale", V.casarCliente({ nome: "Zé Inventado" }, [{ id: "z", nome: "José Inventado", vindiNomes: "Zé Inventado" }]), { id: "z", nome: "José Inventado", por: "vinculo" });
+var dupAlias = [{ id: "x1", nome: "Um", vindiNomes: ["Nome Vindi"] }, { id: "x2", nome: "Dois", vindiNomes: ["nome vindi"] }];
+var ambAlias = V.casarCliente({ nome: "Nome Vindi" }, dupAlias);
+eq("mesmo alias em duas fichas = ambíguo", [ambAlias.ambiguo, ambAlias.candidatos], [true, ["Um", "Dois"]]);
+eq("alias em ficha excluída não conta", V.casarCliente({ nome: "Nome Vindi" }, [{ id: "x1", nome: "Um", vindiNomes: ["Nome Vindi"], _excluido: true }, { id: "x2", nome: "Dois" }]), null);
+eq("id da Vindi vinculado", V.casarCliente({ id: "555", nome: "Qualquer Nome" }, [{ id: "q", nome: "Ficha Q", vindiClienteIds: [555] }]), { id: "q", nome: "Ficha Q", por: "vinculo" });
+eq("id da Vindi vazio não vincula", V.casarCliente({ id: "", nome: "Qualquer Nome" }, [{ id: "q", nome: "Ficha Q", vindiClienteIds: [""] }]), null);
+eq("e-mail continua antes do alias de nome", V.casarCliente({ nome: "Nome Vindi", email: "e@x.com" }, [{ id: "x1", nome: "Um", vindiNomes: ["Nome Vindi"] }, { id: "e1", nome: "Email", email: "e@x.com" }]), { id: "e1", nome: "Email", por: "email" });
+eq("sem vínculo: nome igual continua casando por nome", V.casarCliente({ nome: "Caio Exemplo" }, fichasAlias), { id: "p3", nome: "Caio Exemplo", por: "nome" });
+var resAlias = V.resumoMes({ k1: { tipo: "pago", cliente: { nome: "Beltrana Souza Exemplo Lima", email: "" }, valor: 100, em: "2026-12-01T12:00:00-03:00" } }, fichasAlias);
+eq("resumo do mês usa o alias", [resAlias.semFicha, resAlias.pagos[0].ficha.nome], [0, "Bel Principal"]);
+
 eq("meses", [V.mesAnterior("2026-01"), V.mesSeguinte("2026-12"), V.docDoMes("2026-12")], ["2025-12", "2027-01", "vindi_2026-12"]);
-eq("versão", V.VERSAO, "590");
+eq("versão", V.VERSAO, "591");
 
 if (falhas) { console.error(falhas + " falha(s)"); process.exit(1); } else console.log("vindi-core: tudo ok");
