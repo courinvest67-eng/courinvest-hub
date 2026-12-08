@@ -11,8 +11,8 @@ function truth(nome, c) { if (!c) { falhas++; console.error("FALHOU " + nome); }
 
 var html = fs.readFileSync(__dirname + "/index.html", "utf8");
 
-eq("CV_VERSAO 587", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "587");
-eq("SW_VERSION 587", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "587");
+eq("CV_VERSAO 588", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "588");
+eq("SW_VERSION 588", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "588");
 truth("quadro de regras fiscais v553 saiu da aba", html.indexOf("Regras fiscais v553 — corrigidas e a conferir") < 0 || (html.indexOf("fontWeight:800}}>Regras fiscais v553 — corrigidas e a conferir</span>") < 0));
 truth("título do quadro não é mais um heading da aba", html.indexOf("fontWeight:800}}>Regras fiscais v553 — corrigidas e a conferir</span>") < 0);
 truth("IR_CONFERIR_ITENS removido", html.indexOf("IR_CONFERIR_ITENS") < 0);
