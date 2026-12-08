@@ -16,6 +16,7 @@ const { defineSecret } = require("firebase-functions/params");
 const nodemailer = require("nodemailer");
 const admin = require("firebase-admin");
 const VencCore = require("./vencimentos-core.js");
+const MilhasMercadoJob = require("./milhas-mercado-job.js");
 
 if (!admin.apps.length) admin.initializeApp();
 
@@ -321,3 +322,11 @@ exports.pushPedido = onCall({ region: "us-central1", cors: true }, async (reques
     throw new HttpsError("internal", String((e && e.message) || e).slice(0, 300));
   }
 });
+
+/* v590 — valor de mercado das milhas no Painel do Cliente: lê o preço médio de venda de milhas uma vez por dia, guarda o último valor
+ * válido em workspaces/milhas_mercado e recalcula o campo "milhas" dos painéis existentes (Admin SDK: não muda regra do Firestore).
+ * Ver functions/milhas-mercado-job.js. Node 20 já traz fetch. */
+exports.milhasMercadoDiario = onSchedule(
+  { schedule: "30 7 * * *", timeZone: "America/Sao_Paulo", region: "us-central1", retryCount: 1, memory: "256MiB", timeoutSeconds: 120 },
+  async () => { await MilhasMercadoJob.executar({ db: admin.firestore(), fetchFn: fetch, agora: new Date(), log: console.log }); }
+);

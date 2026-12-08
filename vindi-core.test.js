@@ -1,4 +1,4 @@
-/* Teste do VindiCore (v588). Só dados inventados. Rodar: node vindi-core.test.js */
+/* Teste do VindiCore (v590). Só dados inventados. Rodar: node vindi-core.test.js */
 var V = require("./vindi-core.js");
 var falhas = 0;
 function eq(nome, a, b) { if (JSON.stringify(a) !== JSON.stringify(b)) { falhas++; console.error("FALHOU " + nome + ": " + JSON.stringify(a) + " != " + JSON.stringify(b)); } else console.log("ok " + nome); }
@@ -52,6 +52,6 @@ var res2 = V.resumoMes(mapa, clientes);
 eq("recusa resolvida quando a fatura é paga", [res2.rejeitados[0].resolvida, res2.recusasAbertas, res2.aguardando.length], [true, 0, 0]);
 eq("evento repetido não duplica (mesma chave)", V.normalizarEvento({ event: { type: "bill_paid", created_at: "2026-12-03T10:00:01-03:00", data: { bill: { id: 111, amount: "510.0", charges: [] } } } }).k, "pago_111");
 eq("meses", [V.mesAnterior("2026-01"), V.mesSeguinte("2026-12"), V.docDoMes("2026-12")], ["2025-12", "2027-01", "vindi_2026-12"]);
-eq("versão", V.VERSAO, "588");
+eq("versão", V.VERSAO, "590");
 
 if (falhas) { console.error(falhas + " falha(s)"); process.exit(1); } else console.log("vindi-core: tudo ok");
