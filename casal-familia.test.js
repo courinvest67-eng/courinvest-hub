@@ -105,9 +105,9 @@ truth("Enter abre o titular quando a linha é a da cônjuge", /onKeyDown=\{funct
 var iDel = html.indexOf('className="cv-row-del"');
 truth("cônjuge virtual não tem botão de excluir", iDel > 0 && html.slice(iDel - 900, iDel).indexOf("{!l.abrir&&<button") >= 0);
 
-eq("CV_VERSAO 587", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "587");
-eq("SW_VERSION 587", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "587");
-eq("FamiliaCore 587", F.VERSAO, "587");
+eq("CV_VERSAO 588", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "588");
+eq("SW_VERSION 588", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "588");
+eq("FamiliaCore 588", F.VERSAO, "588");
 truth("Novidades menciona v587", /v587: Casal num cadastro só com Grupo Familiar aparece como família na lista de clientes/.test(html));
 
 if (falhas) { console.error("\n" + falhas + " teste(s) falharam"); process.exit(1); }
