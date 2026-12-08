@@ -144,10 +144,10 @@ truth("não leva txGestao nem feeFixo", doc.txGestao == null && doc.feeFixo == n
 truth("cabe com folga", js.length < 80000);
 
 /* ---------- versão e interface ---------- */
-eq("CV_VERSAO 585", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "585");
-eq("SW_VERSION 585", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "585");
-eq("familia-core 585", FC.VERSAO, "585");
-truth("?v=585 nos scripts do núcleo", (html.match(/<script src="[a-z-]+\.js\?v=585"><\/script>/g) || []).length >= 8 && !/<script src="[a-z-]+\.js\?v=584"/.test(html));
+eq("CV_VERSAO 587", (html.match(/var CV_VERSAO="(\d+)"/) || [])[1], "587");
+eq("SW_VERSION 587", (html.match(/var SW_VERSION = '(\d+)'/) || [])[1], "587");
+eq("familia-core 587", FC.VERSAO, "587");
+truth("?v=587 nos scripts do núcleo", (html.match(/<script src="[a-z-]+\.js\?v=587"><\/script>/g) || []).length >= 8 && !/<script src="[a-z-]+\.js\?v=585"/.test(html));
 truth("Novidades menciona v585", /v585: /.test(html));
 truth("Novidades ainda menciona v583", /v583: /.test(html));
 
