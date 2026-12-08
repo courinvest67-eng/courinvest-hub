@@ -271,7 +271,7 @@
   }
 
   return {
-    VERSAO: "588", FORMATO: FORMATO, PERIODOS: PERIODOS, MIN_PONTOS: MIN_PONTOS, DIAS_DIARIOS: DIAS_DIARIOS, MAX_MENSAL: MAX_MENSAL,
+    VERSAO: "590", FORMATO: FORMATO, PERIODOS: PERIODOS, MIN_PONTOS: MIN_PONTOS, DIAS_DIARIOS: DIAS_DIARIOS, MAX_MENSAL: MAX_MENSAL,
     ehArquivoEvolucao: ehArquivoEvolucao, nomeDoArquivo: nomeDoArquivo, limpar: limpar, lerArquivo: lerArquivo,
     compactar: compactar, empacotar: empacotar, desempacotar: desempacotar, mesclar: mesclar, serie: serie,
     somarFamilia: somarFamilia, paraPortal: paraPortal, recorte: recorte, variacao: variacao, disponiveis: disponiveis,

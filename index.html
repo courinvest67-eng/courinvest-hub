@@ -300,18 +300,19 @@ document.addEventListener("DOMContentLoaded", function() {
   }, 4000);
 });
 </script>
-<script>var CV_VERSAO="588";</script>
-<script src="couri-core.js?v=588"></script>
-<script src="portal-core.js?v=588"></script>
-<script src="cotacoes-core.js?v=588"></script>
-<script src="vencimentos-core.js?v=588"></script>
-<script src="saldos-core.js?v=588"></script>
-<script src="familia-core.js?v=588"></script>
-<script src="benchmarks-core.js?v=588"></script>
-<script src="envio-core.js?v=588"></script>
-<script src="relatorio-fontes-core.js?v=588"></script>
-<script src="evolucao-core.js?v=588"></script>
-<script src="vindi-core.js?v=588"></script>
+<script>var CV_VERSAO="590";</script>
+<script src="couri-core.js?v=590"></script>
+<script src="milhas-mercado-core.js?v=590"></script>
+<script src="portal-core.js?v=590"></script>
+<script src="cotacoes-core.js?v=590"></script>
+<script src="vencimentos-core.js?v=590"></script>
+<script src="saldos-core.js?v=590"></script>
+<script src="familia-core.js?v=590"></script>
+<script src="benchmarks-core.js?v=590"></script>
+<script src="envio-core.js?v=590"></script>
+<script src="relatorio-fontes-core.js?v=590"></script>
+<script src="evolucao-core.js?v=590"></script>
+<script src="vindi-core.js?v=590"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -3454,6 +3455,47 @@ function cvItensProventosPortal(c){
   }catch(e){console.warn("[Portal] itens de proventos",e);}
   return out;
 }
+/* v589: milhas no Painel do Cliente. Só vai quem tem o serviço Couri Mile$, a ficha não está com o painel de milhas desligado e há saldo
+   em algum programa. Entram só programa, saldo, custo médio, vencimento e a referência por milheiro (se cadastrada). Sem lançamentos. */
+function cvMilhasExtraPortal(c){
+  try{
+    if(!c||!Array.isArray(c.sv)||c.sv.indexOf("milhas")<0||!c.milhas)return null;
+    var vis=milhasVisao(c);
+    if(vis.m.painel===false)return null;
+    var linhas=vis.linhas.filter(function(l){return l.saldo>0});
+    if(!linhas.length)return null;
+    return {linhas:linhas,atualizadoEm:vis.m.atualizadoEm||null,exemplo:vis.m.exemplo===true,mercado:window._cvMilhasMercado||null};
+  }catch(e){console.warn("[Portal] milhas",e);return null;}
+}
+/* v590: cotação de mercado das milhas (preço médio de venda por milheiro). Quem grava é a Cloud Function diária (Admin SDK) em
+   workspaces/milhas_mercado; o Hub só LÊ (workspaces já é só do consultor). O valor nunca é fixo no código. Pré-visualização:
+   &mercado=local (milhas-mercado-local.json, só no computador), &mercado=exemplo (valores de EXEMPLO) ou &mercado=defasado (EXEMPLO com 9 dias). */
+window._cvMilhasMercado=window._cvMilhasMercado||null;
+var _cvMMProm=null;
+function cvMilhasMercadoPreview(){
+  var q=typeof location!=="undefined"?location.search:"";
+  var m=(q.match(/[?&]mercado=([a-z]+)/)||[])[1];
+  if(!m)return Promise.resolve(null);
+  var MMc=window.MilhasMercadoCore;
+  var exemplo=function(diasAtras){
+    var em=new Date(Date.now()-diasAtras*86400000).toISOString();
+    var e=MMc.estadoVazio();e.exemplo=true;e.ultimaTentativa=em;e.ultimaTentativaOk=diasAtras===0;e.ultimoErro=diasAtras===0?null:"EXEMPLO: leitura falhou";
+    e.precos={smiles:{preco:15,em:em,nome:"Smiles"},latam:{preco:25,em:em,nome:"LATAM Pass"},azul:{preco:14,em:em,nome:"TudoAzul"}};
+    return e;
+  };
+  if(m==="exemplo")return Promise.resolve(exemplo(0));
+  if(m==="defasado")return Promise.resolve(exemplo(9));
+  if(m==="local")return fetch("milhas-mercado-local.json",{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});
+  return Promise.resolve(null);
+}
+function cvMilhasMercadoCarregar(){
+  if(_cvMMProm)return _cvMMProm;
+  var fim=function(est){window._cvMilhasMercado=(est&&est.precos)?est:null;window._cvMilhasMercadoPronto=true;return window._cvMilhasMercado;};
+  if(window._cvPreview||!window._fbDB){_cvMMProm=cvMilhasMercadoPreview().then(fim);return _cvMMProm;}
+  _cvMMProm=window._fbDB.collection("workspaces").doc("milhas_mercado").get().then(function(sn){return fim(sn&&sn.exists?sn.data():null);}).catch(function(e){console.warn("[Milhas] cotação de mercado",e);return fim(null);});
+  return _cvMMProm;
+}
+window.cvMilhasMercadoCarregar=cvMilhasMercadoCarregar;
 function cvExtrasPortal(c){
   var extra={
     patrimonioTotal:cvPatCli(c),
@@ -3469,6 +3511,8 @@ function cvExtrasPortal(c){
       extra.proventos=window.PortalCore.proventosParaPortal(cvKpisRendaPassiva(c,c._ativosImport||[]),cvItensProventosPortal(c));
     }
   }catch(e){console.warn("[Portal] proventos",e);}
+  var _mi=cvMilhasExtraPortal(c);
+  if(_mi)extra.milhas=_mi;
   /* v583: benchmark da carteira (adaptado ao formato da carteira) — benchmarks-core.js */
   try{
     if(window.BenchCore&&window.PortalCore&&window.PortalCore.rentabilidadeParaPortal){
@@ -3485,7 +3529,7 @@ function cvExtrasPortal(c){
    Sem as séries, o benchmark some (célula em branco) — nunca um número inventado. */
 var CV_BENCH_URLS=[
   "https://raw.githubusercontent.com/courinvest67-eng/courinvest-hub/dados-benchmarks/benchmarks.json",
-  "benchmarks.json?v=588"
+  "benchmarks.json?v=590"
 ];
 var CV_BENCH_LS="cv_bench_series_v1";
 window._cvBenchSeries=window._cvBenchSeries||null;
@@ -3571,11 +3615,13 @@ function cvProjetarPortal(c){
   /* v567: integrante de família vê o painel da FAMÍLIA (patrimônio somado), com o acesso/e-mail/controle financeiro dele */
   var _fam=cvClienteFamilia(c);
   if(_fam){
+    var _milhasProprias=cvMilhasExtraPortal(c); /* v589: milhas são pessoais, não somam na família */
     var _famInfo=_fam._familia;
     c=Object.assign({},_fam,{id:c.id,emailAcesso:c.emailAcesso,acessoClienteAtivo:c.acessoClienteAtivo,emailAcessoAnterior:c.emailAcessoAnterior,controleFinanceiro:c.controleFinanceiro});
     var _docF=window.PortalCore.projetarPortal(c,cvExtrasPortal(c));
     /* v585: família — soma do histórico de todos os integrantes (se algum não tem histórico, não há gráfico) */
     if(_docF){try{delete _docF.evolucaoSerie;var _evF=cvEvolucaoFamiliaPortal(_famInfo);if(_evF)_docF.evolucaoSerie=_evF;}catch(e){console.warn("[Portal] evolução família",e);}}
+    if(_docF){delete _docF.milhas;if(_milhasProprias){var _miF=window.PortalCore.milhasParaPortal(_milhasProprias);if(_miF)_docF.milhas=_miF;}}
     if(_docF)_docF.familia={nome:String(_famInfo.nome||"Família").slice(0,80),integrantes:_famInfo.membros.map(function(m){return{nome:String(m.nome||"").split(" ")[0].slice(0,40),total:Math.round((m.pat||0)*100)/100,pct:Math.round((m.pct||0)*1000)/10}})};
     return cvAnexarPosicoesVivas(_docF,c);
   }
@@ -13417,6 +13463,16 @@ function cvEvolucaoDemo(){
   return E.paraPortal(pts);
 }
 function cvPortalDemoAna(){
+  var _dm=cvPortalDemoAna0();
+  if(typeof location!=="undefined"&&/[?&]milesdemo=1(?:&|$)/.test(location.search)&&window.PortalCore){
+    /* v590: milhas de EXEMPLO no painel de demonstração (preview=painel&milesdemo=1). Valor de mercado vem de &mercado=local|exemplo|defasado. */
+    var _ref=/[?&]milesref=1(?:&|$)/.test(location.search);
+    var _ex=function(id,prog,saldo,venc,ref){return {id:id,prog:prog,saldo:saldo,custoMilheiro:15,valor:saldo/1000*15,venc:venc,ref:ref||0,refFonte:ref?"referência de exemplo":"",refEm:ref?"2026-12-05":""};};
+    _dm.milhas=window.PortalCore.milhasParaPortal({exemplo:true,atualizadoEm:"2026-12-05T18:00:00.000Z",mercado:window._cvMilhasMercado||null,linhas:[_ex("smiles","Smiles",200000,"2027-01-10"),_ex("latam","LATAM Pass",48000,""),_ex("azul","TudoAzul",22500,""),_ex("livelo","Livelo",18000,"",_ref?14:0),_ex("esfera","Esfera",9000,"")]});
+  }
+  return _dm;
+}
+function cvPortalDemoAna0(){
   return {
     acessoAtivo:true,
     email:"ana@exemplo.com",
@@ -13569,7 +13625,9 @@ function LoginScreen(props){
 function cvTalvezPortal(el){return window.innerWidth<600&&typeof ReactDOM!=="undefined"&&ReactDOM.createPortal?ReactDOM.createPortal(el,document.body):el;}
 function PreviaPainelCliente(props){
   var c=props.c;
-  var doc=React.useMemo(function(){return cvProjetarPortal(c);},[c]);
+  var[mmOk,sMmOk]=React.useState(!!window._cvMilhasMercadoPronto);
+  React.useEffect(function(){if(mmOk)return;var vivo=true;cvMilhasMercadoCarregar().then(function(){if(vivo)sMmOk(true);});return function(){vivo=false;};},[]);
+  var doc=React.useMemo(function(){return cvProjetarPortal(c);},[c,mmOk]);
   return <div id="cv-previa-painel" style={{position:"fixed",inset:0,zIndex:100001,background:"#E5E7EB",display:"flex",flexDirection:"column"}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,padding:"10px 16px",background:"#fff",borderBottom:"1px solid #E5E7EB",fontSize:13,color:"#6B7280"}}>
       <span>Pré-visualização — assim o cliente vê</span>
@@ -13751,6 +13809,11 @@ function PainelCliente(props){
     if(preview){
       var raw=null;
       try{raw=JSON.parse(sessionStorage.getItem("cv_portal_demo")||"null");}catch(e){}
+      /* v590: com &mercado=..., espera a cotação de exemplo/local antes de montar o painel de demonstração */
+      if(!raw&&/[?&]mercado=/.test(location.search)&&!window._cvMilhasMercadoPronto){
+        cvMilhasMercadoCarregar().then(function(){var r2=cvPortalDemoAna();sDoc(r2);sCarregando(false);var k2=Object.keys((r2.meses)||{}).sort();sYm(k2.length?k2[k2.length-1]:"");});
+        return;
+      }
       if(!raw)raw=cvPortalDemoAna();
       sDoc(raw);sCarregando(false);
       var ks=Object.keys((raw.meses)||{}).sort();
@@ -14204,6 +14267,76 @@ function PainelCliente(props){
           })}
         </div>}
 
+        {doc.milhas&&doc.milhas.programas&&doc.milhas.programas.length>0&&(function(){
+          /* v590: mini gestão de milhas — VALOR DE MERCADO. Valor = milhas ÷ 1.000 × preço médio de venda de milhas no mercado (preço do dia,
+             atualizado todo dia). Sem cotação de mercado: referência da Courinvest, se houver; senão só o saldo. Nunca mostra custo médio. */
+          var mi=doc.milhas;
+          var CORES=["#7C3AED","#0F766E","#D97706","#2563EB","#DB2777","#65A30D"];
+          var qtd=function(n){return oculto?"••••":(Math.round(+n||0)).toLocaleString("pt-BR");};
+          var brl=function(n){return oculto?"R$ ••••":"R$ "+(+n||0).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});};
+          var dataBr=function(iso){return iso?String(iso).slice(0,10).split("-").reverse().join("/"):"";};
+          var hojeD=new Date();
+          var hojeMs=new Date(hojeD.getFullYear(),hojeD.getMonth(),hojeD.getDate()).getTime();
+          var hojeIso=hojeD.getFullYear()+"-"+String(hojeD.getMonth()+1).padStart(2,"0")+"-"+String(hojeD.getDate()).padStart(2,"0");
+          var MMc=window.MilhasMercadoCore;
+          var idade=(MMc&&mi.mercadoEm)?MMc.diasEntre(mi.mercadoEm,hojeIso):null;
+          var defasada=idade!=null&&idade>(MMc?MMc.DIAS_DEFASADA:5);
+          var valorizados=mi.programas.filter(function(p){return p.valor!=null;});
+          var temValor=valorizados.length>0;
+          var maxV=Math.max.apply(null,valorizados.map(function(p){return p.valor;}).concat([1]));
+          var algumMercado=mi.programas.some(function(p){return p.cotacao==="mercado";});
+          var algumaRef=mi.programas.some(function(p){return p.cotacao==="referencia";});
+          return <div id="cv-painel-milhas" className="cv-sobe" style={Object.assign({},card,{marginTop:12,background:"linear-gradient(160deg,#fff,#F5F3FF)"})}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10,flexWrap:"wrap"}}>
+              <div>
+                <div style={{fontSize:12,fontWeight:700,color:"#6D28D9",letterSpacing:.3}}>✈️ Suas milhas{mi.exemplo&&<span id="cv-milhas-exemplo" style={{marginLeft:8,padding:"2px 8px",borderRadius:999,background:"#FEF3C7",color:"#92400E",fontSize:10,fontWeight:800}}>EXEMPLO</span>}</div>
+                {temValor
+                  ?<div>
+                    <div id="cv-milhas-total" style={{fontSize:largo?36:30,fontWeight:800,letterSpacing:-.5,marginTop:4,fontFamily:"'JetBrains Mono',monospace",color:"#111827"}}>{brl(mi.total)}</div>
+                    <div style={{fontSize:12,color:"#6B7280",marginTop:2}}>Valor de mercado estimado das suas milhas{mi.mercadoEm&&algumMercado?" · preço de "+dataBr(mi.mercadoEm):""}</div>
+                    {mi.semCotacao>0&&<div id="cv-milhas-sem-total" style={{fontSize:12,color:"#6B7280",marginTop:2}}>Não inclui {mi.semCotacao} programa{mi.semCotacao>1?"s":""} sem cotação de mercado.</div>}
+                  </div>
+                  :<div>
+                    <div id="cv-milhas-total" style={{fontSize:largo?30:26,fontWeight:800,marginTop:4,color:"#111827"}}>Sem cotação de mercado</div>
+                    <div style={{fontSize:12,color:"#6B7280",marginTop:2}}>Seus saldos estão abaixo. Quando houver cotação, o valor em reais aparece aqui.</div>
+                  </div>}
+              </div>
+              <div style={{padding:"8px 12px",borderRadius:14,background:"#EDE9FE",textAlign:"right"}}>
+                <div style={{fontSize:10,fontWeight:700,color:"#6D28D9"}}>MILHAS E PONTOS</div>
+                <div id="cv-milhas-qtd" style={{fontSize:18,fontWeight:800,color:"#4C1D95",fontFamily:"'JetBrains Mono',monospace"}}>{qtd(mi.totalMilhas)}</div>
+              </div>
+            </div>
+            {defasada&&algumMercado&&<div id="cv-milhas-defasada" style={{marginTop:12,padding:"8px 12px",borderRadius:12,background:"#FFFBEB",border:"1px solid #FDE68A",color:"#92400E",fontSize:12,lineHeight:1.45}}>A cotação de mercado está desatualizada: o último preço que temos é de {dataBr(mi.mercadoEm)}. Os valores podem ter mudado.</div>}
+            <div style={{marginTop:14}}>
+              {mi.programas.map(function(p,i){
+                var cor=CORES[i%CORES.length];
+                var venc=null;
+                if(p.venc){var q=p.venc.split("-");var dv=new Date(+q[0],+q[1]-1,+q[2]).getTime();venc=Math.round((dv-hojeMs)/86400000);}
+                var tem=p.valor!=null;
+                return <div key={p.id||p.nome} className="cv-milhas-prog" style={{padding:"12px 0",borderTop:"1px solid #EDE9FE"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10}}>
+                    <span style={{display:"flex",alignItems:"center",gap:8,fontSize:15,fontWeight:800,minWidth:0}}><span style={{width:10,height:10,borderRadius:3,background:tem?cor:"#D1D5DB",flex:"0 0 auto"}}/><span style={{overflow:"hidden",textOverflow:"ellipsis"}}>{p.nome}</span></span>
+                    {tem?<span style={{fontWeight:800,fontFamily:"'JetBrains Mono',monospace",whiteSpace:"nowrap"}}>{brl(p.valor)}</span>
+                        :<span className="cv-milhas-sem" style={{fontSize:12,fontWeight:700,color:"#6B7280",whiteSpace:"nowrap"}}>sem cotação de mercado</span>}
+                  </div>
+                  {tem&&<div style={{height:6,borderRadius:3,background:"#EDE9FE",overflow:"hidden",marginTop:8}}><div style={{height:"100%",width:Math.max(3,Math.round(p.valor/maxV*100))+"%",background:cor,borderRadius:3}}/></div>}
+                  <div style={{display:"flex",justifyContent:"space-between",gap:10,flexWrap:"wrap",marginTop:6,fontSize:12,color:"#6B7280"}}>
+                    <span><b style={{color:"#374151"}}>{qtd(p.saldo)}</b> {["smiles","latam","azul"].indexOf(p.id)>=0?"milhas":"pontos"}</span>
+                    {tem&&<span>{brl(p.precoMilheiro)} por milheiro · {p.cotacao==="mercado"?"mercado, "+dataBr(p.cotacaoEm):"referência"+(p.refFonte?": "+p.refFonte:"")+(p.cotacaoEm?", "+dataBr(p.cotacaoEm):"")}</span>}
+                  </div>
+                  {venc!=null&&venc>=0&&venc<=180&&<div style={{display:"inline-block",marginTop:6,padding:"3px 9px",borderRadius:999,fontSize:11,fontWeight:800,background:venc<=30?"#FEF2F2":"#FFFBEB",color:venc<=30?"#B91C1C":"#B45309"}}>Vencem em {dataBr(p.venc)} · {venc===0?"hoje":venc+" dia"+(venc>1?"s":"")}</div>}
+                  {venc!=null&&venc<0&&<div style={{display:"inline-block",marginTop:6,padding:"3px 9px",borderRadius:999,fontSize:11,fontWeight:800,background:"#FEF2F2",color:"#B91C1C"}}>Vencimento em {dataBr(p.venc)} já passou — fale com a gente</div>}
+                  {venc!=null&&venc>180&&<div style={{fontSize:11,color:"#9CA3AF",marginTop:4}}>Vencimento: {dataBr(p.venc)}</div>}
+                </div>;
+              })}
+            </div>
+            <div id="cv-milhas-nota" style={{marginTop:6,padding:"10px 12px",borderRadius:12,background:"#F9FAFB",fontSize:12,color:"#6B7280",lineHeight:1.5}}>
+              <b style={{color:"#374151"}}>Como calculamos:</b> milhas ÷ 1.000 × o preço médio de venda de milhas de cada programa no mercado{mi.mercadoEm&&algumMercado?", do dia "+dataBr(mi.mercadoEm):""}. O preço muda todo dia. É uma estimativa, não um preço garantido: o valor real depende de como e quando você vender ou usar as milhas.{algumaRef?" Onde não há preço de mercado, usamos uma referência definida pela Courinvest, com a data indicada.":""} Pontos de banco e de lojas (como Livelo e Esfera) só viram milhas aéreas depois de transferidos.
+              {mi.atualizadoEm&&<span> Saldos atualizados em {new Date(mi.atualizadoEm).toLocaleDateString("pt-BR")}.</span>}
+            </div>
+          </div>;
+        })()}
+
         <div id="cv-painel-relatorios" className="cv-sobe" style={Object.assign({},card,{marginTop:12})}>
           <div style={{fontSize:16,fontWeight:800}}>Seus relatórios</div>
           {!(doc.relatorios&&doc.relatorios.length)?<div style={{marginTop:10,padding:16,borderRadius:16,background:"#F9FAFB",color:"#6B7280",fontSize:14,lineHeight:1.5}}>Quando a Courinvest enviar o seu relatório, ele aparece aqui para você baixar de novo.</div>:
@@ -14234,6 +14367,7 @@ function PainelCliente(props){
         itens.push({id:"cv-meus-objetivos",l:"Objetivos"});
         if(doc.proventos)itens.push({id:"cv-painel-proventos",l:"Proventos"});
         if(doc.vencimentos&&doc.vencimentos.length)itens.push({id:"cv-painel-vencimentos",l:"Vencimentos"});
+        if(doc.milhas&&doc.milhas.programas&&doc.milhas.programas.length)itens.push({id:"cv-painel-milhas",l:"Milhas"});
         itens.push({id:"cv-painel-relatorios",l:"Relatórios"});
         return <CvPortalNav itens={itens}/>;
       })()}
@@ -16282,9 +16416,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var fv=cvClienteRelatorio(c);if(!fv)return false;
     /* v571: garante o familia-core.js desta versão antes de montar a família (um arquivo velho em
        cache do navegador junto com o index.html novo somava os ativos da família errado) */
-    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="588")&&!_recarregou&&typeof document!=="undefined"){
+    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="590")&&!_recarregou&&typeof document!=="undefined"){
       sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
-      var _sc=document.createElement("script");_sc.src="familia-core.js?v=588&t="+Date.now();
+      var _sc=document.createElement("script");_sc.src="familia-core.js?v=590&t="+Date.now();
       _sc.onload=_sc.onerror=function(){gerarRelFamilia(tipo,true);};
       document.head.appendChild(_sc);return true;
     }
@@ -46284,7 +46418,9 @@ function milhasNorm(raw){
     programas:Array.isArray(m.programas)?m.programas.slice():[],
     lancamentos:Array.isArray(m.lancamentos)?m.lancamentos.slice():[],
     ajustes:m.ajustes&&typeof m.ajustes==="object"?Object.assign({},m.ajustes):{},
-    atualizadoEm:m.atualizadoEm||null
+    atualizadoEm:m.atualizadoEm||null,
+    painel:m.painel===false?false:true,
+    exemplo:m.exemplo===true
   };
 }
 function milhasCore(m){
@@ -46306,7 +46442,7 @@ function milhasVisao(c){
   var linhas=m.programas.map(function(p){
     var acq=CouriCore.programAcquisition(state,p.id);
     var saldo=Math.round(acq.currentBalance);
-    return {id:p.id,prog:p.prog,venc:p.venc||"",saldo:saldo,custoMilheiro:saldo>0?acq.avgCostPerK:0,valor:saldo>0?acq.totalSpent:0};
+    return {id:p.id,prog:p.prog,venc:p.venc||"",saldo:saldo,custoMilheiro:saldo>0?acq.avgCostPerK:0,valor:saldo>0?acq.totalSpent:0,ref:(+p.ref>0?+p.ref:0),refFonte:p.refFonte||"",refEm:p.refEm||""};
   });
   var totalMilhas=linhas.reduce(function(s,l){return s+Math.max(0,l.saldo)},0);
   var totalValor=linhas.reduce(function(s,l){return s+(l.valor>0?l.valor:0)},0);
@@ -46320,12 +46456,17 @@ function milhasCommit(c,dp,m){
   var next={
     programas:m.programas.map(function(p){
       var l=null;vis.linhas.forEach(function(x){if(x.id===p.id)l=x});
-      return {id:p.id,prog:p.prog,saldo:l?Math.max(0,Math.round(l.saldo)):0,custo:l?CouriCore.round2(l.custoMilheiro):0,venc:p.venc||""};
+      var o={id:p.id,prog:p.prog,saldo:l?Math.max(0,Math.round(l.saldo)):0,custo:l?CouriCore.round2(l.custoMilheiro):0,venc:p.venc||""};
+      /* v589: referência por milheiro (uso interno; vai ao painel só com fonte e data) */
+      if(+p.ref>0){o.ref=CouriCore.round2(+p.ref);o.refFonte=String(p.refFonte||"").slice(0,80);o.refEm=p.refEm||"";}
+      return o;
     }),
     lancamentos:m.lancamentos,
     ajustes:vis.state?Object.assign({},vis.state.balanceAdjustments):(m.ajustes||{}),
-    atualizadoEm:new Date().toISOString()
+    atualizadoEm:new Date().toISOString(),
+    painel:m.painel===false?false:true
   };
+  if(m.exemplo===true)next.exemplo=true;
   dp({t:"UC",p:{id:c.id,milhas:next}});
 }
 function milhasAddPrograma(m,catId,nomeLivre){
@@ -46413,6 +46554,8 @@ function milhasServico(c){
 }
 function FichaMilhas({c,dp}){
   var vis=milhasVisao(c);
+  var [,sMmTick]=useState(0);
+  useEffect(function(){var vivo=true;cvMilhasMercadoCarregar().then(function(){if(vivo)sMmTick(function(n){return n+1});});return function(){vivo=false};},[]);
   var mob=typeof window!=="undefined"&&window.innerWidth<768;
   var [erro,sErro]=useState("");
   var [progCat,sProgCat]=useState("latam");
@@ -46437,6 +46580,18 @@ function FichaMilhas({c,dp}){
   var inp={width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid "+T.bdr,background:"var(--input-bg)",color:T.t1,fontSize:13};
   return (
     <div>
+      {(function(){
+        var est=window._cvMilhasMercado,fmt=function(iso){return String(iso||"").slice(0,10).split("-").reverse().join("/");};
+        var nomes={smiles:"Smiles",latam:"LATAM Pass",azul:"TudoAzul"};
+        if(!est||!est.precos||!Object.keys(est.precos).length)return <div id="cv-milhas-mercado-status" style={{fontSize:12,color:"#92400E",background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:10,padding:"8px 12px",marginBottom:12,lineHeight:1.5}}>Cotação de mercado ainda não ligada (a leitura diária não está implantada). Enquanto isso, o painel mostra só o saldo, ou a referência manual abaixo.</div>;
+        var dias=null;try{var hj=new Date().toISOString().slice(0,10);dias=MilhasMercadoCore.diasEntre(MilhasMercadoCore.dataSP(Object.keys(est.precos).map(function(k){return est.precos[k].em}).sort().pop()),MilhasMercadoCore.dataSP(new Date().toISOString()));}catch(e){}
+        var vel=dias!=null&&dias>MilhasMercadoCore.DIAS_DEFASADA;
+        return <div id="cv-milhas-mercado-status" style={{fontSize:12,color:vel?"#92400E":T.t2,background:vel?"#FFFBEB":"rgba(0,0,0,.03)",border:"1px solid "+(vel?"#FDE68A":T.bdrL),borderRadius:10,padding:"8px 12px",marginBottom:12,lineHeight:1.5}}>
+          <b>Preço de mercado (venda, R$ por milheiro):</b> {Object.keys(est.precos).map(function(k){return (nomes[k]||k)+" R$ "+String(est.precos[k].preco.toFixed(2)).replace(".",",")+" ("+fmt(MilhasMercadoCore.dataSP(est.precos[k].em))+")";}).join(" · ")}{est.exemplo?" · EXEMPLO":""}
+          {est.ultimaTentativaOk===false&&<span style={{color:"#B91C1C",fontWeight:700}}> · última leitura falhou, mantido o último valor válido{est.ultimoErro?" ("+est.ultimoErro+")":""}</span>}
+          {vel&&<span style={{fontWeight:700}}> · desatualizado há {dias} dias</span>}
+        </div>;
+      })()}
       <div style={{fontSize:12,color:T.t3,marginBottom:12,lineHeight:1.5}}>Os números ficam salvos neste cliente. Não pedimos senha de programa e não há sincronização automática. O custo médio segue a regra do Couri Mile$: milha transferida não é contada duas vezes.</div>
       <div style={{display:"grid",gridTemplateColumns:mob?"1fr 1fr":"repeat(4,1fr)",gap:8,marginBottom:14}}>
         {[
@@ -46455,6 +46610,10 @@ function FichaMilhas({c,dp}){
       {erro&&<div style={{marginBottom:10,padding:"8px 12px",borderRadius:8,background:"rgba(185,28,28,0.08)",color:T.red,fontSize:12,fontWeight:700}}>{erro}</div>}
       <Cd style={{padding:14,marginBottom:12}} hov={false}>
         <div style={{fontSize:13,fontWeight:800,marginBottom:8}}>Programas</div>
+        <label id="cv-milhas-painel-toggle" style={{display:"flex",gap:8,alignItems:"flex-start",fontSize:12,color:T.t2,lineHeight:1.45,marginBottom:10,cursor:"pointer"}}>
+          <input type="checkbox" checked={vis.m.painel!==false} onChange={function(e){var m=base();m.painel=e.target.checked;sErro("");salvar(m);}} style={{marginTop:2}}/>
+          <span><b>Mostrar no Painel do Cliente</b> (quando o cliente tiver acesso liberado): programa, saldo e <b>valor de mercado</b> em reais. Smiles, LATAM Pass e TudoAzul usam o preço médio de venda de milhas no mercado, atualizado todo dia. Os demais programas (Livelo, Esfera, ALL Accor, bancos) usam a <b>referência manual</b> abaixo, se você cadastrar (a fonte aparece para o cliente); senão mostram só o saldo. O <b>custo médio fica só aqui</b>, nunca vai ao cliente.</span>
+        </label>
         {vis.linhas.length===0&&<div style={{fontSize:12,color:T.t3,marginBottom:8}}>Nenhum programa ainda. O cliente novo começa vazio.</div>}
         {vis.m.programas.map(function(p){
           var l=vis.linhas.filter(function(x){return x.id===p.id})[0]||{saldo:0,custoMilheiro:0,valor:0};
@@ -46470,6 +46629,21 @@ function FichaMilhas({c,dp}){
                 <input type="date" value={p.venc||""} onChange={function(e){var m=base();m.programas=m.programas.map(function(x){return x.id===p.id?Object.assign({},x,{venc:e.target.value}):x});sErro("");salvar(m);}} style={Object.assign({},inp,{width:mob?"100%":150,marginTop:2})}/>
               </label>
               {dias!=null&&dias<=90&&dias>=0&&<span style={{fontSize:11,fontWeight:800,color:dias<=30?T.red:"#B45309"}}>{dias<=30?"Vence em "+dias+" dias":"Vence em "+dias+" dias"}</span>}
+              <div style={{flexBasis:"100%",display:"flex",gap:8,flexWrap:"wrap",alignItems:"flex-end"}}>
+                <label style={{fontSize:10,color:T.t3}}>Referência manual (R$/milheiro) — só vale sem preço de mercado
+                  <input id={"cv-milhas-ref-"+p.id} defaultValue={+p.ref>0?String(p.ref).replace(".",","):""} key={p.id+"-ref-"+(p.ref||"")} inputMode="decimal" placeholder="vazio = sem cotação no painel" onBlur={function(e){var raw=String(e.target.value||"").replace(",",".").trim();var n=raw===""?0:parseFloat(raw);if(raw!==""&&!(n>0)){sErro("Referência por milheiro inválida.");return}var m=base();m.programas=m.programas.map(function(x){if(x.id!==p.id)return x;var y=Object.assign({},x);if(n>0){y.ref=n;if(+x.ref!==n||!x.refEm)y.refEm=new Date().toISOString().slice(0,10);}else{delete y.ref;delete y.refFonte;delete y.refEm;}return y});sErro("");salvar(m);}} style={Object.assign({},inp,{width:mob?"100%":190,marginTop:2})}/>
+                </label>
+                {+p.ref>0&&<label style={{fontSize:10,color:T.t3}}>Fonte da referência (o cliente vê)
+                  <input id={"cv-milhas-fonte-"+p.id} defaultValue={p.refFonte||""} key={p.id+"-fonte-"+(p.refFonte||"")} maxLength={80} placeholder="ex.: mediana de vendas no mercado em dd/mm" onBlur={function(e){var v=e.target.value;var m=base();m.programas=m.programas.map(function(x){return x.id===p.id?Object.assign({},x,{refFonte:String(v||"").slice(0,80)}):x});salvar(m);}} style={Object.assign({},inp,{width:mob?"100%":280,marginTop:2})}/>
+                </label>}
+                {(function(){
+                  var mk=(window._cvMilhasMercado&&window._cvMilhasMercado.precos||{})[p.id];
+                  var tv=l.saldo>0;
+                  if(mk&&mk.preco>0)return <span id={"cv-milhas-cliente-"+p.id} style={{fontSize:11,color:T.green,fontWeight:700}}>Cliente vê: valor de mercado {fm((l.saldo/1000)*mk.preco)} (R$ {String(mk.preco.toFixed(2)).replace(".",",")}/milheiro · {String(MilhasMercadoCore.dataSP(mk.em)||"").split("-").reverse().join("/")}){+p.ref>0?" — a referência manual fica de reserva":""}</span>;
+                  if(+p.ref>0)return <span id={"cv-milhas-cliente-"+p.id} style={{fontSize:11,color:T.t2,fontWeight:700}}>Cliente vê: referência manual {fm((l.saldo/1000)*(+p.ref))}{p.refEm?" · de "+String(p.refEm).slice(0,10).split("-").reverse().join("/"):""}</span>;
+                  return <span id={"cv-milhas-cliente-"+p.id} style={{fontSize:11,color:"#B45309",fontWeight:700}}>{tv?"Cliente vê: sem cotação de mercado (só o saldo)":"Sem saldo: não aparece no painel"}</span>;
+                })()}
+              </div>
             </div>
           );
         })}
@@ -46727,14 +46901,27 @@ function cvMontarPreview(){
     ana.milhas={
       atualizadoEm:new Date().toISOString(),
       ajustes:{},
-      programas:[{id:"livelo",prog:"Livelo",saldo:0,custo:0,venc:""},{id:"smiles",prog:"Smiles",saldo:200000,custo:15,venc:iso(20)}],
+      exemplo:true, /* v589: dados de EXEMPLO — o painel mostra a etiqueta EXEMPLO */
+      programas:[{id:"livelo",prog:"Livelo",saldo:0,custo:0,venc:""},{id:"smiles",prog:"Smiles",saldo:200000,custo:15,venc:iso(20)},{id:"latam",prog:"LATAM Pass",saldo:48000,custo:17.5,venc:iso(400)},{id:"azul",prog:"TudoAzul",saldo:22500,custo:14,venc:""},{id:"esfera",prog:"Esfera",saldo:9000,custo:0,venc:""}],
       lancamentos:[
         {id:1,date:"2026-01-10",program:"livelo",type:"compra",miles:100000,cost:3000,savedValue:0,description:"Compra de pontos"},
         {id:2,date:"2026-02-01",program:"livelo",type:"transferencia",transferRole:"out",miles:100000,cost:0,savedValue:0,description:"Saída para Smiles",transferTo:"smiles",transferGroup:2},
         {id:3,date:"2026-02-01",program:"smiles",type:"transferencia",transferRole:"in",miles:100000,cost:3000,savedValue:0,description:"Entrada da Livelo",transferFrom:"livelo",transferGroup:2},
-        {id:4,date:"2026-02-01",program:"smiles",type:"transferencia",transferRole:"boomerang",miles:100000,cost:0,savedValue:0,description:"Bônus 100%",transferFrom:"livelo",transferGroup:2,kind:"bonus"}
+        {id:4,date:"2026-02-01",program:"smiles",type:"transferencia",transferRole:"boomerang",miles:100000,cost:0,savedValue:0,description:"Bônus 100%",transferFrom:"livelo",transferGroup:2,kind:"bonus"},
+        {id:5,date:"2026-03-05",program:"latam",type:"compra",miles:48000,cost:840,savedValue:0,description:"Compra de milhas (exemplo)"},
+        {id:6,date:"2026-04-05",program:"azul",type:"compra",miles:22500,cost:315,savedValue:0,description:"Compra de milhas (exemplo)"},
+        {id:7,date:"2026-05-05",program:"esfera",type:"compra",isOrganic:true,miles:9000,cost:0,savedValue:0,description:"Acúmulo no cartão (exemplo)"},
+        {id:8,date:"2026-06-05",program:"livelo",type:"compra",isOrganic:true,miles:18000,cost:0,savedValue:0,description:"Acúmulo no cartão (exemplo)"}
       ]
     };
+    if(/[?&]milesref=1(?:&|$)/.test(typeof location!=="undefined"?location.search:"")){
+      /* EXEMPLO: referência manual inventada (Livelo, que não tem cotação de mercado; Smiles só para mostrar que o preço de mercado prevalece). Não são cotações. */
+      ana.milhas.programas=ana.milhas.programas.map(function(p){
+        var r={livelo:14,smiles:16}[p.id];
+        if(!r)return p;
+        return Object.assign({},p,{ref:r,refFonte:"referência de exemplo",refEm:iso(-3)});
+      });
+    }
     bruno.milhas={programas:[],lancamentos:[],ajustes:{},atualizadoEm:new Date(Date.now()-90*86400000).toISOString()};
   }
   var carla={
@@ -47275,6 +47462,12 @@ function App({authUser,preview}){
   /* v561: grava o resumo de quem tem e-mail de acesso. Falha aqui não desfaz o save do Hub. */
   var _publicarPortais=function(clientes){
     if(preview||!window._fbDB||typeof cvProjetarPortal!=="function")return;
+    /* v590: espera a cotação de mercado das milhas (no máx. 6 s) para o painel sair com o valor do dia */
+    if(!window._cvMilhasMercadoPronto&&typeof cvMilhasMercadoCarregar==="function"&&!(clientes&&clientes.__mmOk)){
+      var _cm=(clientes||[]).slice();_cm.__mmOk=true;if(clientes&&clientes.__benchOk)_cm.__benchOk=true;
+      Promise.race([cvMilhasMercadoCarregar(),new Promise(function(r){setTimeout(r,6000);})]).then(function(){_publicarPortais(_cm);},function(){_publicarPortais(_cm);});
+      return;
+    }
     /* v583: espera as séries do benchmark da carteira (no máx. 8 s) para o painel sair com os índices */
     if(!window._cvBenchSeries&&typeof cvCarregarBenchmarks==="function"&&!(clientes&&clientes.__benchOk)){
       var _cls=(clientes||[]).slice();_cls.__benchOk=true;
@@ -47824,7 +48017,7 @@ function App({authUser,preview}){
               </React.Fragment>
             )})}
           </div>
-          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"588")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v588: Financeiro › Vindi ao vivo (interno): pagamentos aprovados no cartão do mês, cartões recusados, assinaturas novas e canceladas e quem ainda não pagou, com o nome casado com a ficha. Atualiza sozinho quando a Vindi avisa (precisa ligar o receptor).</div><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v587: Casal num cadastro só com Grupo Familiar aparece como família na lista de clientes. </div><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v585: No Painel do Cliente, a Evolução do patrimônio ganhou o histórico completo da carteira (desde o início), com seletor de período — 30 dias, Mês atual, No ano, 12 meses e Desde o início —, rentabilidade e variação do período, eixo que não começa no zero e toque para ver o valor de cada dia; o “Último pregão” e o “Mercados fechados” sempre mostram o último pregão real (nunca sábado, domingo ou feriado); a linha da renda fixa ficou mais curta e clara; e, no celular, o menu de baixo rola de lado sem cortar os nomes e o botão de tema não fica mais por cima dele. O robô do Gorila passa a trazer o histórico de patrimônio junto com as posições. </div><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v584: Na aba Relatório Anual de IR, saiu o quadro “Regras fiscais v553 — corrigidas e a conferir”. A apuração, o dossiê do ano e o envio do relatório permanecem iguais. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v583: Painel do Cliente: “Ocultar valores” também esconde percentuais que revelam reais (alocação e progresso); a rentabilidade da carteira (% no mês e vs CDI, IPCA e Ibovespa) permanece visível. Um único “Atualizado em” no lugar de vários relógios. Sem o botão de tema do Hub e sem o jargão D-1 — passamos a “dia útil anterior”. O endereço antigo do portal redireciona para este painel, com o login por link funcionando. Novos blocos: rentabilidade vs CDI, IPCA e Ibovespa (mês, ano e 12 meses; se um índice não estiver disponível, a célula some); proventos dos últimos 12 meses com Dividend Yield do Brasil, dos EUA e consolidado (sem custo, sem Dividend on Cost, sem preço médio); próximos vencimentos de renda fixa (ativo, instituição, data e valor atual, nos próximos 12 meses); relatórios mensais em PDF já enviados, para baixar de novo, com aviso quando chega um novo. Evolução do patrimônio com pontos reais e, no celular, um menu fixo no rodapé para pular as seções. Benchmark da carteira adaptado ao formato da carteira: renda fixa e caixa → CDI, ações → Ibovespa, fundos imobiliários → IFIX, exterior → S&amp;P 500 ou Nasdaq-100 (fundos e empresas de tecnologia), em reais. O painel mostra o “Benchmark da sua carteira” (índices ponderados pela alocação atual) no mês, no ano e em 12 meses, a diferença para a carteira e o índice principal (o da maior fatia) com uma frase explicando a escolha; só aparecem os índices das classes que o cliente tem, mais o IPCA. O mesmo benchmark entra na ficha (vs Benchmarks) e no relatório em PDF. Séries diárias da B3, Yahoo Finance e Banco Central, atualizadas por um workflow do GitHub; se faltar dado, a célula fica em branco. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v582: Painel do Cliente: cada caixinha agora é clicável e abre o detalhamento dos investimentos que a compõem (nome, instituição, classe, valor da caixinha e, se for parcial, % do investimento), do maior para o menor, com o total igual ao valor da caixinha. Vale para vínculo ativo a ativo e para as regras automáticas. O painel recebe só a lista calculada, nunca as regras; ela é gravada junto com o resto do painel a cada salvamento do Hub (inclui cada importação da carteira). </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v581: Caixinhas (objetivos) com regra automática. Além de vincular ativo a ativo, cada objetivo pode receber tudo o que está numa instituição (ex.: Inter) e/ou numa classe (renda fixa, renda variável, exterior…). O valor se atualiza sozinho a cada importação da carteira; o vínculo manual continua valendo e vem primeiro. Na ficha (Planejamento › Controle financeiro › Objetivos) aparece quanto do patrimônio ainda está fora das caixinhas. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
+          {!col && <div style={{padding:14,borderTop:"1px solid var(--wa03)"}}><div style={{padding:16,background:"rgba(var(--gold-rgb),0.04)",borderRadius:14,textAlign:"center",border:"1px solid rgba(var(--gold-rgb),0.06)"}}><div style={{fontSize:9,fontWeight:800,color:T.gold,letterSpacing:3,opacity:.8}}>COURINVEST HUB</div><div style={{fontSize:9,color:T.t3,marginTop:4,letterSpacing:.2,lineHeight:1.45}}>{"v"+(typeof CV_VERSAO==="string"&&CV_VERSAO?CV_VERSAO:"590")}</div><details style={{marginTop:6,textAlign:"left"}}><summary style={{fontSize:10,color:T.gold,cursor:"pointer",fontWeight:700}}>Novidades</summary><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v590: Painel do Cliente › Milhas mostra o valor de mercado das milhas: quantidade de cada programa × o preço médio de venda de milhas no mercado (Smiles, LATAM Pass e TudoAzul, atualizado todo dia por uma rotina agendada). Programas sem cotação (Livelo, Esfera, bancos) mostram só o saldo, ou a referência manual da ficha. O custo médio fica só na ficha, interno. Nada é enviado ao cliente.</div><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v588: Financeiro › Vindi ao vivo (interno): pagamentos aprovados no cartão do mês, cartões recusados, assinaturas novas e canceladas e quem ainda não pagou, com o nome casado com a ficha. Atualiza sozinho quando a Vindi avisa (precisa ligar o receptor).</div><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v587: Casal num cadastro só com Grupo Familiar aparece como família na lista de clientes. </div><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v585: No Painel do Cliente, a Evolução do patrimônio ganhou o histórico completo da carteira (desde o início), com seletor de período — 30 dias, Mês atual, No ano, 12 meses e Desde o início —, rentabilidade e variação do período, eixo que não começa no zero e toque para ver o valor de cada dia; o “Último pregão” e o “Mercados fechados” sempre mostram o último pregão real (nunca sábado, domingo ou feriado); a linha da renda fixa ficou mais curta e clara; e, no celular, o menu de baixo rola de lado sem cortar os nomes e o botão de tema não fica mais por cima dele. O robô do Gorila passa a trazer o histórico de patrimônio junto com as posições. </div><div style={{fontSize:10,color:T.t2,lineHeight:1.45,marginTop:6}}>v584: Na aba Relatório Anual de IR, saiu o quadro “Regras fiscais v553 — corrigidas e a conferir”. A apuração, o dossiê do ano e o envio do relatório permanecem iguais. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v583: Painel do Cliente: “Ocultar valores” também esconde percentuais que revelam reais (alocação e progresso); a rentabilidade da carteira (% no mês e vs CDI, IPCA e Ibovespa) permanece visível. Um único “Atualizado em” no lugar de vários relógios. Sem o botão de tema do Hub e sem o jargão D-1 — passamos a “dia útil anterior”. O endereço antigo do portal redireciona para este painel, com o login por link funcionando. Novos blocos: rentabilidade vs CDI, IPCA e Ibovespa (mês, ano e 12 meses; se um índice não estiver disponível, a célula some); proventos dos últimos 12 meses com Dividend Yield do Brasil, dos EUA e consolidado (sem custo, sem Dividend on Cost, sem preço médio); próximos vencimentos de renda fixa (ativo, instituição, data e valor atual, nos próximos 12 meses); relatórios mensais em PDF já enviados, para baixar de novo, com aviso quando chega um novo. Evolução do patrimônio com pontos reais e, no celular, um menu fixo no rodapé para pular as seções. Benchmark da carteira adaptado ao formato da carteira: renda fixa e caixa → CDI, ações → Ibovespa, fundos imobiliários → IFIX, exterior → S&amp;P 500 ou Nasdaq-100 (fundos e empresas de tecnologia), em reais. O painel mostra o “Benchmark da sua carteira” (índices ponderados pela alocação atual) no mês, no ano e em 12 meses, a diferença para a carteira e o índice principal (o da maior fatia) com uma frase explicando a escolha; só aparecem os índices das classes que o cliente tem, mais o IPCA. O mesmo benchmark entra na ficha (vs Benchmarks) e no relatório em PDF. Séries diárias da B3, Yahoo Finance e Banco Central, atualizadas por um workflow do GitHub; se faltar dado, a célula fica em branco. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v582: Painel do Cliente: cada caixinha agora é clicável e abre o detalhamento dos investimentos que a compõem (nome, instituição, classe, valor da caixinha e, se for parcial, % do investimento), do maior para o menor, com o total igual ao valor da caixinha. Vale para vínculo ativo a ativo e para as regras automáticas. O painel recebe só a lista calculada, nunca as regras; ela é gravada junto com o resto do painel a cada salvamento do Hub (inclui cada importação da carteira). </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v581: Caixinhas (objetivos) com regra automática. Além de vincular ativo a ativo, cada objetivo pode receber tudo o que está numa instituição (ex.: Inter) e/ou numa classe (renda fixa, renda variável, exterior…). O valor se atualiza sozinho a cada importação da carteira; o vínculo manual continua valendo e vem primeiro. Na ficha (Planejamento › Controle financeiro › Objetivos) aparece quanto do patrimônio ainda está fora das caixinhas. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v580: Saldos em conta corrente dos clientes de gestão financeira (Meuvista). Nova página “Saldos em conta” importa o CSV diário do Meuvista, liga cada família ao cliente pelo nome (sem cliente ou com mais de um candidato, nada é importado: vincule à mão) e mostra o saldo por instituição. Alerta interno “Saldo parado” (padrão: R$ 5.000 ou mais por 3 dias seguidos, configurável) no Dashboard e na ficha do cliente (Controle financeiro). Conta desatualizada no Meuvista fica fora do alerta e ganha aviso. Só uso interno: nunca aparece no Painel do Cliente nem em PDF. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v579: Na parte de proventos e renda passiva do relatório e da ficha, saem o Dividend on Cost e o custo de aquisição. Ficam o Dividend Yield do Brasil, o do Exterior (EUA) e o consolidado, cada um com a base de patrimônio usada. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v576: Texto de abertura do relatório (visão consolidada do cenário macroeconômico) não sai mais com as palavras coladas no PDF. As fontes do relatório vão junto do arquivo, então a captura não depende de baixar a fonte na hora. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v575: Aba Instituições da Carteira do cliente voltou a abrir. Antes, ao tocar nela, o Hub caía na tela “Erro no Courinvest Hub” (a função que padroniza o nome da corretora só existia no Dashboard).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v574: Envio dos relatórios pelo celular. “✅ enviado” só aparece quando o servidor de e-mail confirma que o e-mail saiu (antes aparecia no clique). Cada cliente mostra a etapa (montando o relatório, gerando PDF pág X/Y, salvando, enviando e-mail); se der erro, fica pendente com “tentar de novo”. Durante o envio a tela fica acesa sozinha e aparece o aviso “Mantenha o Hub aberto até concluir”; se o app for para segundo plano, o envio continua ao voltar. PDF gerado bem mais rápido (relatório isolado da tela do Hub) e menor. Se o app fechar no meio, ao abrir aparece o que não terminou, com “Retomar envio”. Novo botão “⚡ Preparar PDFs”: gera os PDFs antes (nada é enviado) e o envio reaproveita o PDF pronto se o relatório não mudou.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v573: Dividend Yield e Dividend on Cost da renda passiva passam a usar só o patrimônio em renda variável (ações, FIIs, FI-Infra, REITs, ETFs de ações no Brasil e no exterior) — renda fixa e caixa ficam de fora. A ficha e o relatório mostram também o percentual do Brasil e o do exterior.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>Relatório da família e do casal por e-mail vai para todos os integrantes: o painel “Revisar e Enviar” já preenche os e-mails de todos (titular e cônjuge; editável, separados por vírgula ou ponto e vírgula), mostra a lista e pede confirmação antes de enviar. Cadastro ganhou o e-mail do cônjuge; o envio do Relatório de IR também aceita mais de um e-mail. Atribuição de Performance por Classe sempre fecha com a rentabilidade da carteira (cada classe na proporção do seu ganho no mês; se sobrar algo fora das classes, aparece a linha “Outros / eventos”) e sem texto explicando diferença. O app agora sempre carrega o familia-core.js da mesma versão (um arquivo antigo em cache do navegador fazia a família somar errado). Notas do relatório revisadas: sem termos internos (extrato importado, Gorila, cadastrado manualmente).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v570: Relatório revisado de ponta a ponta: a rentabilidade e o ganho do mês de cada ativo na Composição Detalhada agora são os do extrato do Gorila (antes, quem foi importado pelo “📥 Gorila” da ficha via ganho desde a compra; e ativo em comum na família perdia o dado). Classes pela Classe do Gorila (FI-Infra não cai mais em Renda Variável), Evolução Patrimonial só com pontos reais, TWR em R$ do extrato, números com vírgula, Sumário com as páginas certas, IFIX/Poupança fixos removidos. Aviso de come-cotas só para quem tem 15% ou mais do patrimônio em fundos com come-cotas (família: total da família). Reimportar pelo “📥 Gorila” quem foi importado pela ficha.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v569: Relatório da família e do casal amarrado ao quadro “Patrimônio por Integrante”: o card Patrimônio, a Evolução, o TOTAL CARTEIRA, a rentabilidade e o ganho do mês batem centavo a centavo com o Total da família, e o quadro mostra o ganho de cada integrante (a soma é o ganho do Resumo). O botão “📥 Gorila” da ficha agora substitui a carteira pelo extrato e atualiza a rentabilidade do mês (antes deixava ativos e rentabilidade de uma importação anterior).</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v568: Relatório da família e do casal corrigido: o patrimônio, a rentabilidade, o ganho do mês, a quantidade de ativos, os gráficos e as tabelas somam todas as carteiras (antes, ativos que os dois tinham em comum, como Tesouro, saldo em conta e FIIs, entravam com o valor de um só). Casal num cadastro só (titular + cônjuge) agora sai no mesmo formato da família, com quadro por titular.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v567: Famílias como um cliente só: integrantes do mesmo Grupo Familiar (casal + empresa) viram uma linha na lista de clientes, com patrimônio somado, “dados até” do mais atrasado e contagem de 1 cliente. Cada integrante segue com o próprio cadastro, Gorila e histórico. O Relatório Mensal da família distribui cada carteira para o integrante dela. Taxa da Courinvest calculada sobre o patrimônio somado da família (faixas aplicadas à soma) e rateada entre os cadastros pelo patrimônio — uso interno, nunca aparece ao cliente. Um relatório mensal só por família (com quadro por integrante) e Painel do Cliente da família. PDF do relatório sem linhas cortadas na troca de página.</div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v566: Avisos de vencimento no celular e no tablet: todo dia às 8h chega o que vence em 30 dias, em 7 dias, no dia e o que venceu sem reinvestimento (aba Vencimentos › Ativar notificações neste aparelho). Corrigido o “1D restantes” de título que vence hoje. </div><div style={{fontSize:10,color:T.t3,lineHeight:1.45,marginTop:6}}>v565: Carteira ao vivo, em todos os mercados: B3 (ações, FIIs, ETFs, BDRs), EUA, Europa (Londres, Paris, Frankfurt, Amsterdã…), Canadá, Hong Kong, Austrália e cripto, com cotações de até 15 min de atraso convertidas para reais. Total atualizado, variação do dia por posição e quebra por classe, país, moeda e instituição, na ficha e no Painel do Cliente. Renda fixa e fundos seguem do Gorila (D-1), com o rendimento do dia estimado pelo CDI.</div></details></div></div>}
         </div>
       )}
 
@@ -48186,7 +48379,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '588'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
+  var SW_VERSION = '590'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [

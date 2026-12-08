@@ -1131,6 +1131,43 @@
     return redigir(s).slice(0, 40) || null;
   }
 
+  /* v589/v590: mini gestão de milhas no Painel do Cliente. Recebe as linhas por programa (id, saldo, vencimento e a referência MANUAL, se
+     houver) e devolve só o que o cliente vê. O valor em reais vem do preço de mercado do dia (entrada.mercado, ver milhas-mercado-core.js);
+     sem cotação de mercado, usa a referência manual; sem nenhuma das duas, o programa fica só com o saldo. Custo médio NÃO sai do Hub.
+     Nada de lançamentos, descrições, compras/vendas ou taxas. Sem saldo, não há bloco. Nunca inventa cotação. */
+  function milhasParaPortal(entrada) {
+    if (!entrada || !Array.isArray(entrada.linhas)) return null;
+    var progs = [];
+    entrada.linhas.forEach(function (l) {
+      if (!l) return;
+      var saldo = Math.round(+l.saldo || 0);
+      if (saldo <= 0) return;
+      var nome = redigir(l.prog || "").slice(0, 60);
+      if (!nome) return;
+      var p = { id: String(l.id || fold(nome).replace(/[^a-z0-9]+/g, "")).slice(0, 30), nome: nome, saldo: saldo };
+      var venc = String(l.venc || "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(venc)) p.venc = venc;
+      var ref = +l.ref;
+      if (isFinite(ref) && ref > 0) {
+        p.refMilheiro = round2(ref);
+        var fonte = redigir(l.refFonte || "").slice(0, 80);
+        if (fonte) p.refFonte = fonte;
+        var em = String(l.refEm || "").slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(em)) p.refEm = em;
+      }
+      progs.push(p);
+    });
+    if (!progs.length) return null;
+    var MM = (typeof globalThis !== "undefined" && globalThis.MilhasMercadoCore) || null;
+    if (!MM && typeof require === "function") { try { MM = require("./milhas-mercado-core.js"); } catch (e) { MM = null; } }
+    var out = { programas: progs, totalMilhas: progs.reduce(function (s, p) { return s + p.saldo; }, 0), total: 0, semCotacao: progs.length };
+    if (MM) out = MM.valorar(out, entrada.mercado || null);
+    var at = String(entrada.atualizadoEm || "");
+    if (at) out.atualizadoEm = at.slice(0, 30);
+    if (entrada.exemplo) out.exemplo = true;
+    return out;
+  }
+
   function projetarPortal(cliente, extra) {
     extra = extra || {};
     var c = cliente || {};
@@ -1178,6 +1215,7 @@
     if (evo && evo.length >= 2) doc.evolucao = evo;
     var rels = extra.relatorios || relatoriosParaPortal(c.particularidades && c.particularidades.relatorios);
     if (rels && rels.length) doc.relatorios = rels;
+    if (extra.milhas) { var mi = milhasParaPortal(extra.milhas); if (mi && mi.programas && mi.programas.length) doc.milhas = mi; }
     return doc;
   }
 
@@ -1243,6 +1281,7 @@
     vencimentosParaPortal: vencimentosParaPortal,
     evolucaoParaPortal: evolucaoParaPortal,
     relatoriosParaPortal: relatoriosParaPortal,
+    milhasParaPortal: milhasParaPortal,
     fontePatrimonioPortal: fontePatrimonioPortal,
     JANELA_VENC_DIAS: JANELA_VENC_DIAS,
     FORMULA: "saldo realizado do mês − despesas do orçamento que ainda não foram lançadas − contas previstas até o fim do mês − reserva mínima − transferências neutras para investimento. O resultado negativo vira zero. Receita que ainda não entrou não entra na conta."

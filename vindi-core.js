@@ -206,6 +206,6 @@
   function mesSeguinte(mes) { var p = mes.split("-"); var y = +p[0], m = +p[1] + 1; if (m > 12) { m = 1; y++; } return y + "-" + String(m).padStart(2, "0"); }
   function mesAtual(d) { return dataSP((d || new Date()).toISOString()).slice(0, 7); }
 
-  return { VERSAO: "588", TIPOS: TIPOS, normalizarEvento: normalizarEvento, dataSP: dataSP, docDoMes: docDoMes,
+  return { VERSAO: "590", TIPOS: TIPOS, normalizarEvento: normalizarEvento, dataSP: dataSP, docDoMes: docDoMes,
     casarCliente: casarCliente, resumoMes: resumoMes, usaVindi: usaVindi, mesAnterior: mesAnterior, mesSeguinte: mesSeguinte, mesAtual: mesAtual };
 });
