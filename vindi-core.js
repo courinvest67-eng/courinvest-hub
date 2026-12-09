@@ -1,4 +1,4 @@
-/* Courinvest Hub — Vindi ao vivo (v588).
+/* Courinvest Hub — Vindi ao vivo (v588; previsão de entrada na conta PJ v592).
    Funções puras, sem dependências: rodam no navegador (window.VindiCore) e no receptor do webhook
    (Cloud Function, via require). A cópia usada pelo receptor tem que ser idêntica (o teste confere).
    USO INTERNO: nada daqui aparece no Painel do Cliente nem em PDF.
@@ -217,10 +217,142 @@
     };
   }
 
+  /* ===== v592: previsão de entrada na conta PJ =====
+     O cartão debitado pela Vindi só entra na conta PJ depois de ~30 dias, já sem a taxa da Vindi.
+     Dados da API da Vindi (v1) NÃO trazem taxa nem data de repasse por cobrança (Charge/Transaction não têm
+     campo de taxa, líquido ou repasse). Por isso: data = débito + prazo (config, padrão 30 dias corridos) e
+     taxa = por BANDEIRA (cartao.bandeira do registro): Visa 1,99%, Mastercard 1,99%, Elo 3,19% (padrão informado pelo Igor em 09/12/2026),
+     + valor fixo por transação (padrão 0). Bandeira não informada ou outra (Amex, Hipercard…) = 1,99% estimado. Tudo editável em config.vindiRepasse.
+     Se um registro trouxer taxaVindi / liquidoVindi / creditoVindi (informados pela Vindi), esses valores mandam e a linha fica marcada como "Vindi".
+     USO INTERNO. */
+  var PRAZO_PADRAO = 30;
+  /* taxas da Vindi no cartão de crédito informadas pelo Igor em 09/12/2026 */
+  var TAXAS_PADRAO = { visa: 1.99, mastercard: 1.99, elo: 3.19 };
+  var TAXA_OUTRAS_PADRAO = 1.99; /* bandeira não informada ou fora das três */
+  var BANDEIRAS = ["visa", "mastercard", "elo"];
+  function r2(n) { return Math.round(n * 100) / 100; }
+  function numOuNull(v) {
+    if (v == null || v === "") return null;
+    var n = typeof v === "number" ? v : parseFloat(String(v).replace(",", "."));
+    return isFinite(n) && n >= 0 ? n : null;
+  }
+  function pctLim(v, padrao) { var n = numOuNull(v); if (n == null) return padrao; return n > 30 ? 30 : n; }
+  /* "mastercard", "Master", "MasterCard", "master_card" -> mastercard; "Visa" -> visa; "Elo" -> elo; resto -> null */
+  function normalizarBandeira(nome) {
+    var f = str(nome).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "");
+    if (!f) return null;
+    if (f === "visa" || f.indexOf("visa") === 0) return "visa";
+    if (f.indexOf("master") === 0 || f === "mc") return "mastercard";
+    if (f === "elo") return "elo";
+    return null;
+  }
+  var NOME_BANDEIRA = { visa: "Visa", mastercard: "Mastercard", elo: "Elo", nao_informada: "Não informada" };
+  function repasseCfg(cfg) {
+    cfg = cfg || {};
+    var prazo = numOuNull(cfg.prazoDias);
+    prazo = prazo == null ? PRAZO_PADRAO : Math.min(120, Math.round(prazo));
+    var tp = cfg.taxasPorBandeira || {};
+    var taxas = {};
+    BANDEIRAS.forEach(function (k) { taxas[k] = pctLim(tp[k], TAXAS_PADRAO[k]); });
+    return { taxasPorBandeira: taxas, taxaOutras: pctLim(cfg.taxaOutras, TAXA_OUTRAS_PADRAO), taxaFixa: numOuNull(cfg.taxaFixa) || 0, prazoDias: prazo };
+  }
+  function taxaConfigurada(cfg) { return true; } /* v592: as taxas por bandeira sempre têm um valor (padrão do Igor) */
+  function ehData(s) { return /^\d{4}-\d{2}-\d{2}$/.test(str(s)); }
+  /* soma dias corridos a "AAAA-MM-DD" (aritmética em UTC: sem efeito de fuso nem horário de verão) */
+  function somarDias(dia, n) {
+    var p = String(dia).split("-");
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n));
+    return d.toISOString().slice(0, 10);
+  }
+  function segundaDe(dia) {
+    var p = String(dia).split("-");
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+    var dow = (d.getUTCDay() + 6) % 7;
+    return somarDias(dia, -dow);
+  }
+  /* pagamento que NÃO é cartão (Pix/boleto) não segue o prazo do cartão: fica fora da previsão */
+  function ehNaoCartao(e) {
+    if (e.cartao && (e.cartao.final || e.cartao.bandeira)) return false;
+    return /pix|boleto|bank|slip|(^|[^a-z])(ted|doc|transfer\w*)([^a-z]|$)/i.test(str(e.meio));
+  }
+  function linhaPrevisao(e, c, hoje) {
+    var bruto = num(e.valor);
+    var debito = ehData(e.data) ? e.data : dataSP(e.em);
+    var vInf = ehData(e.creditoVindi);
+    var credito = vInf ? str(e.creditoVindi) : (debito ? somarDias(debito, c.prazoDias) : "");
+    /* bandeira: do campo cartao.bandeira do registro */
+    var brutaBand = str(e.cartao && e.cartao.bandeira);
+    var bk = normalizarBandeira(brutaBand);
+    var grupoBand = bk || "nao_informada";
+    var pctApl = bk ? c.taxasPorBandeira[bk] : c.taxaOutras;
+    var taxa = null, liquido = null, taxaOrigem = "bandeira", pctLinha = null;
+    var tV = numOuNull(e.taxaVindi), lV = numOuNull(e.liquidoVindi);
+    if (tV != null) { taxa = r2(tV); liquido = r2(bruto - taxa); taxaOrigem = "vindi"; }
+    else if (lV != null) { liquido = r2(lV); taxa = r2(bruto - liquido); taxaOrigem = "vindi"; }
+    else {
+      taxa = r2(bruto * (pctApl || 0) / 100 + (c.taxaFixa || 0)); liquido = r2(bruto - taxa); pctLinha = pctApl;
+      taxaOrigem = bk ? "bandeira" : "outras";
+    }
+    return {
+      k: e.k, cliente: e.cliente || { id: "", nome: "", email: "" }, ficha: e.ficha || null, plano: e.plano || "", cartao: e.cartao || null,
+      bandeira: grupoBand, bandeiraNome: bk ? NOME_BANDEIRA[bk] : (brutaBand || ""), bandeiraInformada: !!brutaBand, pctAplicado: pctLinha,
+      debito: debito, credito: credito, creditoOrigem: vInf ? "vindi" : "prazo", bruto: bruto, taxa: taxa, liquido: liquido, taxaOrigem: taxaOrigem,
+      atrasada: !!(hoje && credito && credito < hoje), meioNaoInformado: !(e.cartao && (e.cartao.final || e.cartao.bandeira)) && !str(e.meio)
+    };
+  }
+  function somaGrupo(linhas) {
+    var g = { n: linhas.length, bruto: 0, taxa: 0, liquido: 0, semTaxa: 0, estimado: 0, vindi: 0, semBandeira: 0 };
+    linhas.forEach(function (l) {
+      g.bruto += l.bruto;
+      if (l.liquido == null) g.semTaxa++; else { g.taxa += l.taxa; g.liquido += l.liquido; if (l.taxaOrigem === "vindi") g.vindi++; else g.estimado++; }
+      if (l.bandeira === "nao_informada") g.semBandeira++;
+    });
+    g.bruto = r2(g.bruto); g.taxa = r2(g.taxa); g.liquido = r2(g.liquido);
+    g.completo = g.semTaxa === 0;
+    return g;
+  }
+  function agrupar(linhas, chaveFn, rotuloFn) {
+    var m = {};
+    linhas.forEach(function (l) { var k = chaveFn(l); (m[k] = m[k] || []).push(l); });
+    return Object.keys(m).sort().map(function (k) { var g = somaGrupo(m[k]); g.chave = k; g.rotulo = rotuloFn ? rotuloFn(k) : k; return g; });
+  }
+  /* pagos / estornos: registros de resumoMes (de um ou mais meses). Retorna linhas por pagamento + grupos por dia, semana e mês de crédito. */
+  function previsaoRecebimento(pagos, estornos, cfg, hojeISO) {
+    var c = repasseCfg(cfg);
+    var hoje = ehData(hojeISO) ? hojeISO : "";
+    var estF = {}, estC = {};
+    (estornos || []).forEach(function (x) { if (x.faturaId) estF[x.faturaId] = true; if (x.cobrancaId) estC[x.cobrancaId] = true; });
+    var vistos = {}, linhas = [], estornadas = [], foraCartao = [];
+    (pagos || []).forEach(function (e) {
+      if (!e || e.tipo !== "pago") return;
+      var chave = e.k || e.faturaId; if (chave && vistos[chave]) return; vistos[chave] = true;
+      if ((e.faturaId && estF[e.faturaId]) || (e.cobrancaId && estC[e.cobrancaId])) { estornadas.push(linhaPrevisao(e, c, hoje)); return; }
+      if (ehNaoCartao(e)) { foraCartao.push(linhaPrevisao(e, c, hoje)); return; }
+      linhas.push(linhaPrevisao(e, c, hoje));
+    });
+    linhas.sort(function (a, b) { return a.credito === b.credito ? String(a.debito).localeCompare(String(b.debito)) : String(a.credito).localeCompare(String(b.credito)); });
+    var porDia = agrupar(linhas, function (l) { return l.credito; });
+    var porSemana = agrupar(linhas, function (l) { return segundaDe(l.credito); }, function (k) { return k + "|" + somarDias(k, 6); });
+    var porMes = agrupar(linhas, function (l) { return l.credito.slice(0, 7); });
+    var ordem = { visa: 0, mastercard: 1, elo: 2, nao_informada: 3 };
+    var porBandeira = agrupar(linhas, function (l) { return l.bandeira; }, function (k) { return NOME_BANDEIRA[k]; })
+      .sort(function (x, y) { return ordem[x.chave] - ordem[y.chave]; });
+    porBandeira.forEach(function (g) {
+      g.pct = g.chave === "nao_informada" ? c.taxaOutras : c.taxasPorBandeira[g.chave];
+      if (g.chave === "nao_informada") g.rotulo = "Não informada / outra";
+    });
+    return {
+      cfg: c, taxaConfigurada: true, linhas: linhas, porBandeira: porBandeira, estornadas: estornadas, foraCartao: foraCartao,
+      total: somaGrupo(linhas), porDia: porDia, porSemana: porSemana, porMes: porMes,
+      atrasadas: linhas.filter(function (l) { return l.atrasada; }).length,
+      semBandeira: linhas.filter(function (l) { return l.bandeira === "nao_informada"; }).length
+    };
+  }
+
   function mesAnterior(mes) { var p = mes.split("-"); var y = +p[0], m = +p[1] - 1; if (m < 1) { m = 12; y--; } return y + "-" + String(m).padStart(2, "0"); }
   function mesSeguinte(mes) { var p = mes.split("-"); var y = +p[0], m = +p[1] + 1; if (m > 12) { m = 1; y++; } return y + "-" + String(m).padStart(2, "0"); }
   function mesAtual(d) { return dataSP((d || new Date()).toISOString()).slice(0, 7); }
 
-  return { VERSAO: "591", TIPOS: TIPOS, normalizarEvento: normalizarEvento, dataSP: dataSP, docDoMes: docDoMes,
-    casarCliente: casarCliente, resumoMes: resumoMes, usaVindi: usaVindi, mesAnterior: mesAnterior, mesSeguinte: mesSeguinte, mesAtual: mesAtual };
+  return { VERSAO: "592", TIPOS: TIPOS, normalizarEvento: normalizarEvento, dataSP: dataSP, docDoMes: docDoMes,
+    casarCliente: casarCliente, resumoMes: resumoMes, previsaoRecebimento: previsaoRecebimento, repasseCfg: repasseCfg, taxaConfigurada: taxaConfigurada, somarDias: somarDias, normalizarBandeira: normalizarBandeira, usaVindi: usaVindi, mesAnterior: mesAnterior, mesSeguinte: mesSeguinte, mesAtual: mesAtual };
 });

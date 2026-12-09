@@ -1,4 +1,4 @@
-/* Teste do VindiCore (v591). Só dados inventados. Rodar: node vindi-core.test.js */
+/* Teste do VindiCore (v592). Só dados inventados. Rodar: node vindi-core.test.js */
 var V = require("./vindi-core.js");
 var falhas = 0;
 function eq(nome, a, b) { if (JSON.stringify(a) !== JSON.stringify(b)) { falhas++; console.error("FALHOU " + nome + ": " + JSON.stringify(a) + " != " + JSON.stringify(b)); } else console.log("ok " + nome); }
@@ -72,7 +72,58 @@ eq("sem vínculo: nome igual continua casando por nome", V.casarCliente({ nome: 
 var resAlias = V.resumoMes({ k1: { tipo: "pago", cliente: { nome: "Beltrana Souza Exemplo Lima", email: "" }, valor: 100, em: "2026-12-01T12:00:00-03:00" } }, fichasAlias);
 eq("resumo do mês usa o alias", [resAlias.semFicha, resAlias.pagos[0].ficha.nome], [0, "Bel Principal"]);
 
+/* v592: previsão de entrada na conta PJ (débito + prazo; taxa por bandeira; Vindi informa = manda). Só dados inventados. */
+var pg = function (k, data, valor, extra) { return Object.assign({ k: k, tipo: "pago", data: data, em: data + "T12:00:00-03:00", valor: valor, faturaId: k.replace("pago_", ""), cobrancaId: "c" + k, cliente: { id: "1", nome: "Cliente " + k }, cartao: { bandeira: "Visa", final: "1111" }, meio: "credit_card" }, extra || {}); };
+var band = function (b) { return { cartao: b == null ? null : { bandeira: b, final: "2222" } }; };
+eq("somarDias: virada de mês e de ano", [V.somarDias("2026-11-30", 30), V.somarDias("2026-12-08", 30), V.somarDias("2026-12-31", 30), V.somarDias("2027-01-31", 30)], ["2026-12-30", "2027-01-07", "2027-01-30", "2027-03-02"]);
+eq("cfg padrão: Visa/Master 1,99%, Elo 3,19%, outras 1,99%, fixa 0, prazo 30", V.repasseCfg(null), { taxasPorBandeira: { visa: 1.99, mastercard: 1.99, elo: 3.19 }, taxaOutras: 1.99, taxaFixa: 0, prazoDias: 30 });
+eq("cfg: aceita vírgula e limita taxa e prazo", V.repasseCfg({ taxasPorBandeira: { elo: "2,5" }, taxaOutras: 99, taxaFixa: "0,5", prazoDias: 999 }), { taxasPorBandeira: { visa: 1.99, mastercard: 1.99, elo: 2.5 }, taxaOutras: 30, taxaFixa: 0.5, prazoDias: 120 });
+eq("cfg: taxa 0 por bandeira vale (não volta ao padrão)", V.repasseCfg({ taxasPorBandeira: { visa: 0 } }).taxasPorBandeira.visa, 0);
+eq("normaliza bandeiras", ["mastercard", "master", "MasterCard", "master_card", "MASTER", "Visa", "VISA", "Elo", "elo"].map(V.normalizarBandeira), ["mastercard", "mastercard", "mastercard", "mastercard", "mastercard", "visa", "visa", "elo", "elo"]);
+eq("outras bandeiras ficam sem chave", ["American Express", "Amex", "Hipercard", "", null].map(V.normalizarBandeira), [null, null, null, null, null]);
+
+var pad = V.previsaoRecebimento([pg("pago_1", "2026-11-20", 1000), pg("pago_2", "2026-12-03", 500)], [], {}, "2026-12-09");
+eq("padrão Visa 1,99%", pad.linhas.map(function (l) { return [l.bandeira, l.pctAplicado, l.taxa, l.liquido, l.taxaOrigem]; }), [["visa", 1.99, 19.9, 980.1, "bandeira"], ["visa", 1.99, 9.95, 490.05, "bandeira"]]);
+eq("novembro cai em dezembro; dezembro cai em janeiro", pad.linhas.map(function (l) { return l.credito; }), ["2026-12-20", "2027-01-02"]);
+eq("hoje depois do crédito marca atrasada", V.previsaoRecebimento([pg("pago_1", "2026-11-01", 100)], [], {}, "2026-12-09").linhas[0].atrasada, true);
+
+var bands = V.previsaoRecebimento([
+  pg("pago_1", "2026-12-01", 1000, band("Visa")),
+  pg("pago_2", "2026-12-01", 1000, band("MasterCard")),
+  pg("pago_3", "2026-12-01", 1000, band("master")),
+  pg("pago_4", "2026-12-01", 1000, band("Elo")),
+  pg("pago_5", "2026-12-01", 1000, band("American Express")),
+  pg("pago_6", "2026-12-01", 1000, band(null))
+], [], {}, "");
+eq("taxa por bandeira", bands.linhas.map(function (l) { return [l.bandeira, l.pctAplicado, l.taxa]; }), [["visa", 1.99, 19.9], ["mastercard", 1.99, 19.9], ["mastercard", 1.99, 19.9], ["elo", 3.19, 31.9], ["nao_informada", 1.99, 19.9], ["nao_informada", 1.99, 19.9]]);
+eq("origem da taxa: bandeira vs outras", bands.linhas.map(function (l) { return l.taxaOrigem; }), ["bandeira", "bandeira", "bandeira", "bandeira", "outras", "outras"]);
+eq("sem bandeira: conta as duas (Amex e vazia)", [bands.semBandeira, bands.total.semBandeira], [2, 2]);
+eq("bandeira informada mas outra: guarda o nome", [bands.linhas[4].bandeiraNome, bands.linhas[4].bandeiraInformada, bands.linhas[5].bandeiraNome, bands.linhas[5].bandeiraInformada], ["American Express", true, "", false]);
+eq("por bandeira: grupos", bands.porBandeira.map(function (g) { return [g.chave, g.rotulo, g.pct, g.n, g.bruto, g.taxa, g.liquido]; }), [["visa", "Visa", 1.99, 1, 1000, 19.9, 980.1], ["mastercard", "Mastercard", 1.99, 2, 2000, 39.8, 1960.2], ["elo", "Elo", 3.19, 1, 1000, 31.9, 968.1], ["nao_informada", "Não informada / outra", 1.99, 2, 2000, 39.8, 1960.2]]);
+eq("total", [bands.total.bruto, bands.total.taxa, bands.total.liquido], [6000, 131.4, 5868.6]);
+
+var edit = V.previsaoRecebimento([pg("pago_1", "2026-12-01", 1000, band("Elo")), pg("pago_2", "2026-12-01", 1000, band("Hipercard"))], [], { taxasPorBandeira: { elo: 2 }, taxaOutras: 2.5, taxaFixa: 1 }, "");
+eq("taxas editadas + fixa por transação", edit.linhas.map(function (l) { return [l.pctAplicado, l.taxa, l.liquido]; }), [[2, 21, 979], [2.5, 26, 974]]);
+
+var comTaxa = V.previsaoRecebimento([pg("pago_1", "2026-11-20", 1000), pg("pago_2", "2026-11-22", 510), pg("pago_3", "2026-12-03", 500)], [], {}, "2026-12-09");
+eq("grupos por mês de crédito", comTaxa.porMes.map(function (g) { return [g.chave, g.n, g.liquido]; }), [["2026-12", 2, 1479.95], ["2027-01", 1, 490.05]]);
+eq("grupos por dia de crédito", comTaxa.porDia.map(function (g) { return g.chave; }), ["2026-12-20", "2026-12-22", "2027-01-02"]);
+eq("semana: segunda a domingo", comTaxa.porSemana.map(function (g) { return g.rotulo; }), ["2026-12-14|2026-12-20", "2026-12-21|2026-12-27", "2026-12-28|2027-01-03"]);
+eq("prazo configurável", V.previsaoRecebimento([pg("pago_1", "2026-12-01", 100)], [], { prazoDias: 31 }, "").linhas[0].credito, "2027-01-01");
+
+var inf = V.previsaoRecebimento([pg("pago_1", "2026-12-01", 100, { taxaVindi: "3.1", creditoVindi: "2026-12-29" }), pg("pago_2", "2026-12-01", 200, { liquidoVindi: 195 }), pg("pago_3", "2026-12-01", 300)], [], {}, "");
+eq("Vindi informa taxa e data: manda sobre a bandeira", [inf.linhas[0].taxa, inf.linhas[0].liquido, inf.linhas[0].taxaOrigem, inf.linhas[0].pctAplicado, inf.linhas[0].credito, inf.linhas[0].creditoOrigem], [3.1, 96.9, "vindi", null, "2026-12-29", "vindi"]);
+eq("Vindi informa só o líquido: taxa = bruto - líquido", [inf.linhas[1].taxa, inf.linhas[1].liquido, inf.linhas[1].taxaOrigem, inf.linhas[1].creditoOrigem], [5, 195, "vindi", "prazo"]);
+eq("mistura: contagem por origem", [inf.total.vindi, inf.total.estimado, inf.total.semTaxa], [2, 1, 0]);
+
+var est = V.previsaoRecebimento([pg("pago_1", "2026-12-01", 100), pg("pago_2", "2026-12-01", 200, { meio: "pix", cartao: null }), pg("pago_3", "2026-12-01", 50), pg("pago_4", "2026-12-01", 70, { meio: "", cartao: null })], [{ tipo: "estorno", faturaId: "3", cobrancaId: "x" }], {}, "");
+eq("estorno e Pix ficam fora da previsão", [est.linhas.length, est.estornadas.length, est.foraCartao.length, est.total.bruto], [2, 1, 1, 170]);
+eq("meio não informado entra, com aviso", est.linhas.filter(function (l) { return l.meioNaoInformado; }).length, 1);
+eq("pagamento repetido (mesma chave) não duplica", V.previsaoRecebimento([pg("pago_1", "2026-12-01", 100), pg("pago_1", "2026-12-01", 100)], [], {}, "").linhas.length, 1);
+eq("ignora o que não é pagamento", V.previsaoRecebimento([{ k: "x", tipo: "rejeitado", valor: 5, data: "2026-12-01" }], [], {}, "").linhas.length, 0);
+eq("sem dados", [V.previsaoRecebimento(null, null, null, "").linhas.length, V.previsaoRecebimento([], [], {}, "").total.bruto], [0, 0]);
+
 eq("meses", [V.mesAnterior("2026-01"), V.mesSeguinte("2026-12"), V.docDoMes("2026-12")], ["2025-12", "2027-01", "vindi_2026-12"]);
-eq("versão", V.VERSAO, "591");
+eq("versão", V.VERSAO, "592");
 
 if (falhas) { console.error(falhas + " falha(s)"); process.exit(1); } else console.log("vindi-core: tudo ok");
