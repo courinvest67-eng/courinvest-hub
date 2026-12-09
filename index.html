@@ -300,19 +300,19 @@ document.addEventListener("DOMContentLoaded", function() {
   }, 4000);
 });
 </script>
-<script>var CV_VERSAO="591";</script>
-<script src="couri-core.js?v=591"></script>
-<script src="milhas-mercado-core.js?v=591"></script>
-<script src="portal-core.js?v=591"></script>
-<script src="cotacoes-core.js?v=591"></script>
-<script src="vencimentos-core.js?v=591"></script>
-<script src="saldos-core.js?v=591"></script>
-<script src="familia-core.js?v=591"></script>
-<script src="benchmarks-core.js?v=591"></script>
-<script src="envio-core.js?v=591"></script>
-<script src="relatorio-fontes-core.js?v=591"></script>
-<script src="evolucao-core.js?v=591"></script>
-<script src="vindi-core.js?v=591"></script>
+<script>var CV_VERSAO="592";</script>
+<script src="couri-core.js?v=592"></script>
+<script src="milhas-mercado-core.js?v=592"></script>
+<script src="portal-core.js?v=592"></script>
+<script src="cotacoes-core.js?v=592"></script>
+<script src="vencimentos-core.js?v=592"></script>
+<script src="saldos-core.js?v=592"></script>
+<script src="familia-core.js?v=592"></script>
+<script src="benchmarks-core.js?v=592"></script>
+<script src="envio-core.js?v=592"></script>
+<script src="relatorio-fontes-core.js?v=592"></script>
+<script src="evolucao-core.js?v=592"></script>
+<script src="vindi-core.js?v=592"></script>
 <script type="text/babel" data-presets="react">
 const {useState, useReducer, useEffect, useRef} = React;
 
@@ -3227,7 +3227,7 @@ const cvVindiSimularEvento=function(mes,reg){
   CvVindiLoja.status=Object.assign({},CvVindiLoja.status||{},{ultimoRecebimento:new Date().toISOString(),ultimoTipo:reg.evento});
   cvVindiNotificar();
 };
-function useVindiMes(mes){
+function useVindiMes(mes,mesExtra){
   const[,sTick]=useState(0);
   useEffect(function(){
     var f=function(){sTick(function(x){return x+1})};
@@ -3236,12 +3236,12 @@ function useVindiMes(mes){
     if(carregarLocal){
       fetch(window._cvPreviewVindiUrl,{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(j){
         window._cvPreviewVindi=j||{status:null,meses:{}};CvVindiLoja.statusIniciado=false;CvVindiLoja.unsub={};CvVindiLoja.meses={};
-        cvVindiOuvirStatus();cvVindiOuvirMes(mes);cvVindiNotificar();
+        cvVindiOuvirStatus();cvVindiOuvirMes(mes);if(mesExtra)cvVindiOuvirMes(mesExtra);cvVindiNotificar();
       }).catch(function(){window._cvPreviewVindi={status:null,meses:{}};cvVindiNotificar()});
-    }else{cvVindiOuvirStatus();cvVindiOuvirMes(mes);f()}
+    }else{cvVindiOuvirStatus();cvVindiOuvirMes(mes);if(mesExtra)cvVindiOuvirMes(mesExtra);f()}
     return function(){CvVindiLoja.subs=CvVindiLoja.subs.filter(function(x){return x!==f})};
-  },[mes]);
-  return {mes:CvVindiLoja.meses[mes]||{eventos:{},carregado:false,erro:""},status:CvVindiLoja.status,statusCarregado:CvVindiLoja.statusCarregado,statusErro:CvVindiLoja.statusErro};
+  },[mes,mesExtra]);
+  return {mes:CvVindiLoja.meses[mes]||{eventos:{},carregado:false,erro:""},extra:(mesExtra&&CvVindiLoja.meses[mesExtra])||{eventos:{},carregado:false,erro:""},status:CvVindiLoja.status,statusCarregado:CvVindiLoja.statusCarregado,statusErro:CvVindiLoja.statusErro};
 }
 const cvVindiFmtData=function(iso){
   if(!iso)return "";
@@ -3254,10 +3254,121 @@ const cvVindiFmtDia=function(iso){
 const cvVindiCartao=function(c){if(!c)return "—";return ((c.bandeira||"Cartão")+(c.final?" •••• "+c.final:""))};
 const CV_VINDI_MESES=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
 const cvVindiNomeMes=function(m,mai){var p=String(m||"").split("-");var n=(CV_VINDI_MESES[(+p[1]||1)-1]||"");if(mai)n=n.charAt(0).toUpperCase()+n.slice(1);return n+" de "+(p[0]||"")};
-function VindiAoVivoView({data:d}){
+const cvVindiDiaBR=function(iso){var p=String(iso||"").split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0]:""};
+const cvVindiDiaCurto=function(iso){var p=String(iso||"").split("-");return p.length===3?p[2]+"/"+p[1]:""};
+/* v592: Previsão de entrada na conta PJ (USO INTERNO). O cartão debitado pela Vindi entra na conta ~30 dias depois, sem a taxa.
+   A API da Vindi não informa taxa nem data de repasse por cobrança: data = débito + prazo; taxa = a configurada aqui
+   (workspaces/main › config.vindiRepasse = {taxasPorBandeira:{visa,mastercard,elo}, taxaOutras, taxaFixa, prazoDias}). Se o registro trouxer taxa/data da Vindi, ela vale. */
+function VindiPrevisaoPJ({V,pagos,estornos,cfg,onSalvar,rotuloMeses,carregando}){
+  const[agr,sAgr]=useState("semana");
+  var hoje=V.dataSP(new Date().toISOString());
+  var pv=V.previsaoRecebimento(pagos,estornos,cfg,hoje);
+  var c=pv.cfg;
+  var pctTxt=function(v){return String(v).replace(".",",")+"%"};
+  var th={textAlign:"left",fontSize:10,fontWeight:700,color:T.t3,letterSpacing:.4,textTransform:"uppercase",padding:"8px 10px",borderBottom:"1px solid var(--wa06)"};
+  var thR=Object.assign({},th,{textAlign:"right"});
+  var td={fontSize:12,color:T.t1,padding:"9px 10px",borderBottom:"1px solid var(--wa04)",verticalAlign:"middle"};
+  var tdN=Object.assign({},td,{fontFamily:"'JetBrains Mono'",textAlign:"right",fontWeight:700,whiteSpace:"nowrap"});
+  var inp={width:70,padding:"5px 7px",borderRadius:6,border:"1px solid var(--wa10)",background:"var(--wa02)",color:T.t1,fontSize:12,fontFamily:"'JetBrains Mono'"};
+  /* campo "band:visa" etc. salva em cfg.taxasPorBandeira; os demais direto em cfg */
+  var salvar=function(campo,valor){
+    var nv=Object.assign({},cfg||{});
+    var t=String(valor==null?"":valor).trim().replace(",",".");
+    if(campo==="prazoDias"){nv.prazoDias=t===""?null:Math.max(0,Math.min(120,Math.round(+t||0)))}
+    else if(campo.indexOf("band:")===0){
+      var bk=campo.slice(5);
+      nv.taxasPorBandeira=Object.assign({},nv.taxasPorBandeira||{});
+      nv.taxasPorBandeira[bk]=t===""?null:Math.max(0,Math.min(30,+t||0));
+    }
+    else if(campo==="taxaFixa"){nv.taxaFixa=t===""?null:Math.max(0,+t||0)}
+    else{nv[campo]=t===""?null:Math.max(0,Math.min(30,+t||0))}
+    onSalvar(nv);
+  };
+  var badge=function(t,cor,bg,tit,quebra){return <span title={tit||""} style={{fontSize:10,fontWeight:700,color:cor,background:bg,padding:"2px 7px",borderRadius:8,whiteSpace:quebra?"normal":"nowrap"}}>{t}</span>};
+  var bandeiraTxt=function(l){
+    if(l.bandeira==="nao_informada")return l.bandeiraInformada?l.bandeiraNome:"não informada";
+    return l.bandeiraNome;
+  };
+  var origemTaxa=function(l){
+    if(l.taxaOrigem==="vindi")return badge("Vindi",T.green,T.greenD,"Taxa informada pela Vindi");
+    if(l.taxaOrigem==="outras")return badge("bandeira não informada · taxa estimada "+pctTxt(c.taxaOutras),T.orange,T.orangeD,l.bandeiraInformada?("Bandeira "+l.bandeiraNome+" não tem taxa própria: usa a taxa de “outras”"):("O aviso não trouxe a bandeira do cartão: usa a taxa de “outras”"));
+    return badge("estimada",T.t3,"var(--wa04)","Taxa da bandeira configurada no Hub (a Vindi não informa a taxa)");
+  };
+  var origemData=function(l){return l.creditoOrigem==="vindi"?badge("Vindi",T.green,T.greenD,"Data informada pela Vindi"):badge("débito + "+c.prazoDias+"d",T.t3,"var(--wa04)","Estimada: data do débito + prazo configurado")};
+  var gs=agr==="dia"?pv.porDia:agr==="mes"?pv.porMes:pv.porSemana;
+  var rotG=function(g){
+    if(agr==="dia")return cvVindiDiaBR(g.chave);
+    if(agr==="mes")return cvVindiNomeMes(g.chave,true);
+    var q=String(g.rotulo).split("|");return cvVindiDiaCurto(q[0])+" a "+cvVindiDiaCurto(q[1]);
+  };
+  var T0=pv.total;
+  var kp=function(rot,val,sub,cor,id){return <div id={id} style={{flex:"1 1 150px",minWidth:140,padding:"10px 12px",background:"var(--wa03)",borderRadius:10}}>
+    <div style={{fontSize:10,fontWeight:700,color:T.t3,letterSpacing:.4,textTransform:"uppercase"}}>{rot}</div>
+    <div style={{fontSize:17,fontWeight:800,color:cor,fontFamily:"'JetBrains Mono'",marginTop:3}}>{val}</div>
+    <div style={{fontSize:11,color:T.t3,marginTop:1}}>{sub}</div></div>};
+  var tabBtn=function(k,l){var on=agr===k;return <button key={k} type="button" onClick={function(){sAgr(k)}} style={{padding:"5px 11px",borderRadius:999,border:on?"1.5px solid "+T.gold:"1px solid var(--wa06)",background:on?T.goldD:"transparent",color:on?T.gold:T.t2,fontSize:11,fontWeight:700,cursor:"pointer"}}>{l}</button>};
+  var campo=function(rot,id,valor,onB,largura){return <label style={{fontSize:11,color:T.t2,display:"flex",alignItems:"center",gap:5}}>{rot}<input id={id} aria-label={rot} type="number" min="0" max="30" step="0.01" defaultValue={valor} key={id+":"+valor} onBlur={function(e){onB(e.target.value)}} style={Object.assign({},inp,largura?{width:largura}:{})}/>%</label>};
+  var semBand=pv.semBandeira;
+  return (
+    <Cd style={{padding:16,marginBottom:14}} hov={false}>
+      <div id="cv-vindi-previsao" style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8,gap:8,flexWrap:"wrap"}}>
+        <div>
+          <h4 style={{margin:0,fontSize:14,fontWeight:700,color:T.cyan}}>💰 Previsão de entrada na conta PJ <span style={{fontSize:12,color:T.t3,fontWeight:600}}>({pv.linhas.length})</span></h4>
+          <div style={{fontSize:12,color:T.t3,marginTop:3,lineHeight:1.45,maxWidth:760}}>Cartões debitados em {rotuloMeses}. O dinheiro entra na conta PJ cerca de {c.prazoDias} dias corridos depois do débito, já sem a taxa da Vindi.{carregando?" Carregando…":""}</div>
+        </div>
+      </div>
+      <div id="cv-vindi-prev-aviso" style={{marginBottom:10,padding:"8px 12px",borderRadius:10,background:T.orangeD,color:T.orange,fontSize:12,fontWeight:600,lineHeight:1.5}}>
+        Valores líquidos <b>estimados</b> com a taxa da Vindi por bandeira: Visa {pctTxt(c.taxasPorBandeira.visa)}, Mastercard {pctTxt(c.taxasPorBandeira.mastercard)}, Elo {pctTxt(c.taxasPorBandeira.elo)}{c.taxaFixa?" + "+fm(c.taxaFixa)+" por transação":""}.
+        {semBand?" "+semBand+(semBand===1?" pagamento está":" pagamentos estão")+" com bandeira não informada ou diferente dessas três: taxa estimada "+pctTxt(c.taxaOutras)+".":" Nenhuma linha com bandeira não informada."}
+        {" "}A Vindi não informa a taxa nem a data de repasse por cobrança; se vier no aviso, passa a valer e fica marcada “Vindi”.
+      </div>
+      <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"center",marginBottom:12}}>
+        {campo("Visa",  "cv-vindi-cfg-visa",  c.taxasPorBandeira.visa,  function(v){salvar("band:visa",v)})}
+        {campo("Mastercard","cv-vindi-cfg-mastercard",c.taxasPorBandeira.mastercard,function(v){salvar("band:mastercard",v)})}
+        {campo("Elo",   "cv-vindi-cfg-elo",   c.taxasPorBandeira.elo,   function(v){salvar("band:elo",v)})}
+        {campo("Outras / não informada","cv-vindi-cfg-outras",c.taxaOutras,function(v){salvar("taxaOutras",v)})}
+        <label style={{fontSize:11,color:T.t2,display:"flex",alignItems:"center",gap:5}}>+ fixa por transação (R$)<input id="cv-vindi-cfg-fixa" aria-label="Valor fixo por transação" type="number" min="0" step="0.01" defaultValue={c.taxaFixa} key={"fixa"+c.taxaFixa} onBlur={function(e){salvar("taxaFixa",e.target.value)}} style={inp}/></label>
+        <label style={{fontSize:11,color:T.t2,display:"flex",alignItems:"center",gap:5}}>Prazo (dias corridos)<input id="cv-vindi-cfg-prazo" aria-label="Prazo de repasse em dias" type="number" min="0" max="120" step="1" defaultValue={c.prazoDias} key={"prazo"+c.prazoDias} onBlur={function(e){salvar("prazoDias",e.target.value)}} style={Object.assign({},inp,{width:58})}/></label>
+        <span style={{fontSize:11,color:T.t3}}>Salvo nas configurações do Hub.</span>
+      </div>
+      <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:12}}>
+        {kp("Bruto previsto",fm(T0.bruto),pv.linhas.length+(pv.linhas.length===1?" pagamento":" pagamentos"),T.t1,"cv-vindi-prev-bruto")}
+        {kp("Taxa",fm(T0.taxa),(T0.vindi?T0.vindi+" da Vindi · ":"")+T0.estimado+" estimada(s)"+(semBand?" · "+semBand+" sem bandeira":""),T.orange,"cv-vindi-prev-taxa")}
+        {kp("Líquido previsto",fm(T0.liquido),"entra na conta PJ",T.green,"cv-vindi-prev-liquido")}
+      </div>
+      {pv.linhas.length?<div>
+        <div style={{fontSize:12,fontWeight:700,color:T.t1,marginBottom:6}}>Por bandeira</div>
+        <div style={{overflowX:"auto",marginBottom:14}}><table id="cv-vindi-prev-bandeiras" style={{width:"100%",borderCollapse:"collapse"}}><thead><tr><th style={th}>Bandeira</th><th style={thR}>Taxa</th><th style={thR}>Pagamentos</th><th style={thR}>Bruto</th><th style={thR}>Taxa (R$)</th><th style={thR}>Líquido</th></tr></thead>
+          <tbody>{pv.porBandeira.map(function(g){return <tr key={g.chave}><td style={Object.assign({},td,{fontWeight:600,whiteSpace:"nowrap"})}>{g.rotulo}</td><td style={tdN}>{pctTxt(g.pct)}</td><td style={tdN}>{g.n}</td><td style={tdN}>{fm(g.bruto)}</td><td style={tdN}>{fm(g.taxa)}</td><td style={Object.assign({},tdN,{color:T.green})}>{fm(g.liquido)}</td></tr>})}</tbody></table></div>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:6}}>
+          <div style={{fontSize:12,fontWeight:700,color:T.t1}}>Total líquido previsto por {agr==="dia"?"dia":agr==="mes"?"mês":"semana"} de crédito</div>
+          <div style={{display:"flex",gap:6}}>{tabBtn("semana","Semana")}{tabBtn("dia","Dia")}{tabBtn("mes","Mês")}</div>
+        </div>
+        <div style={{overflowX:"auto",marginBottom:14}}><table id="cv-vindi-prev-grupos" style={{width:"100%",borderCollapse:"collapse"}}><thead><tr><th style={th}>Entra na conta em</th><th style={thR}>Pagamentos</th><th style={thR}>Bruto</th><th style={thR}>Taxa</th><th style={thR}>Líquido</th></tr></thead>
+          <tbody>{gs.map(function(g){return <tr key={g.chave}><td style={Object.assign({},td,{fontWeight:600,whiteSpace:"nowrap"})}>{rotG(g)}</td><td style={tdN}>{g.n}</td><td style={tdN}>{fm(g.bruto)}</td><td style={tdN}>{fm(g.taxa)}</td><td style={Object.assign({},tdN,{color:T.green})}>{fm(g.liquido)}</td></tr>})}</tbody></table></div>
+        <div style={{fontSize:12,fontWeight:700,color:T.t1,marginBottom:6}}>Por pagamento</div>
+        <div style={{overflowX:"auto"}}><table id="cv-vindi-prev-linhas" style={{width:"100%",borderCollapse:"collapse"}}><thead><tr><th style={th}>Cliente</th><th style={th}>Debitado em</th><th style={th}>Entra na conta PJ</th><th style={th}>Bandeira</th><th style={thR}>Taxa</th><th style={thR}>Bruto</th><th style={thR}>Taxa (R$)</th><th style={thR}>Líquido</th><th style={th}>Origem</th></tr></thead>
+          <tbody>{pv.linhas.map(function(l){return <tr key={l.k}>
+            <td style={td}><span style={{fontWeight:600}}>{l.cliente.nome||"—"}</span>{l.ficha&&l.ficha.id?<span style={{fontSize:10,fontWeight:700,color:T.green,background:T.greenD,padding:"2px 7px",borderRadius:8,marginLeft:6,whiteSpace:"nowrap"}}>✓ ficha: {l.ficha.nome}</span>:null}{l.meioNaoInformado?<span title="O aviso não informou o meio de pagamento; tratado como cartão" style={{fontSize:10,color:T.t3,marginLeft:6}}>meio não informado</span>:null}</td>
+            <td style={td}>{cvVindiDiaBR(l.debito)}</td>
+            <td style={td}><span style={{fontWeight:700}}>{cvVindiDiaBR(l.credito)}</span> {origemData(l)}{l.atrasada?<div style={{fontSize:10,color:T.red,marginTop:2}}>data já passou: confira no extrato</div>:null}</td>
+            <td style={td}>{bandeiraTxt(l)}</td>
+            <td style={tdN}>{l.pctAplicado==null?<span style={{fontSize:11,color:T.t3}}>Vindi</span>:pctTxt(l.pctAplicado)}</td>
+            <td style={tdN}>{fm(l.bruto)}</td>
+            <td style={tdN}>{fm(l.taxa)}</td>
+            <td style={Object.assign({},tdN,{color:T.green})}>{fm(l.liquido)}</td>
+            <td style={td}>{origemTaxa(l)}</td></tr>})}</tbody></table></div>
+      </div>:<div style={{fontSize:12,color:T.t3,padding:"6px 2px"}}>Nenhum pagamento no cartão em {rotuloMeses} para prever.</div>}
+      {(pv.foraCartao.length||pv.estornadas.length)?<div style={{fontSize:11,color:T.t3,marginTop:10,lineHeight:1.5}}>{pv.foraCartao.length?pv.foraCartao.length+" pagamento(s) por Pix/boleto ficam fora desta previsão (não seguem o prazo do cartão). ":""}{pv.estornadas.length?pv.estornadas.length+" pagamento(s) estornado(s) também ficam de fora.":""}</div>:null}
+      <div style={{fontSize:11,color:T.t3,marginTop:6,lineHeight:1.5}}>Previsão interna: não é o extrato do banco. Prazo em dias corridos (ainda não confirmado se é corrido ou útil; não considera feriado nem fim de semana). Parcelamento no cartão não é considerado. Nada disto aparece no Painel do Cliente nem nos relatórios.</div>
+    </Cd>
+  );
+}
+function VindiAoVivoView({data:d,dispatch:dp}){
   const V=typeof VindiCore!=="undefined"?VindiCore:null;
   const[mes,sMes]=useState(function(){return (window._cvPreview&&window._cvPreviewVindiMes)||(V?V.mesAtual():"")});
-  const vv=useVindiMes(mes);
+  const mesAnt=V?V.mesAnterior(mes):"";
+  const vv=useVindiMes(mes,mesAnt);
   const[pisca,sPisca]=useState("");
   var ultVivo=vv.mes&&vv.mes.vivoEm;
   var prevVivo=useRef(ultVivo);
@@ -3266,6 +3377,8 @@ function VindiAoVivoView({data:d}){
   var clientes=(d&&d.cl)||[];
   var bate=typeof cvArquivoBateComFicha==="function"?function(n,c){return cvArquivoBateComFicha(n,c)}:null;
   var r=V.resumoMes(vv.mes.eventos,clientes,bate);
+  var rAnt=V.resumoMes(vv.extra.eventos,clientes,bate);
+  var cfgRepasse=(d&&d.config&&d.config.vindiRepasse)||{};
   var exemplo=!!(window._cvPreview&&window._cvPreviewVindi&&window._cvPreviewVindi.exemplo);
   var localReal=!!(window._cvPreview&&window._cvPreviewVindi&&window._cvPreviewVindi.local);
   var st=vv.status;
@@ -3332,6 +3445,7 @@ function VindiAoVivoView({data:d}){
       </div>
       {vv.mes.erro&&<Cd style={{padding:14,marginBottom:14}} hov={false}><div style={{fontSize:12,color:T.red}}>Não consegui ler os dados da Vindi deste mês: {vv.mes.erro}</div></Cd>}
       {window._cvPreview&&exemplo&&<div style={{marginBottom:12}}><button id="cv-vindi-simular" onClick={simular} style={{padding:"7px 12px",borderRadius:10,border:"1px dashed "+T.gold,background:"transparent",color:T.gold,fontSize:11,fontWeight:700,cursor:"pointer"}}>Simular aviso da Vindi chegando (só na pré-visualização)</button></div>}
+      <VindiPrevisaoPJ V={V} pagos={rAnt.pagos.concat(r.pagos)} estornos={rAnt.estornos.concat(r.estornos)} cfg={cfgRepasse} rotuloMeses={cvVindiNomeMes(mesAnt)+" e "+cvVindiNomeMes(mes)} carregando={!vv.mes.carregado||!vv.extra.carregado} onSalvar={function(nv){if(dp)dp({t:"CONFIG_SET",p:{key:"vindiRepasse",value:nv}})}}/>
       {secao("✅ Pagamentos aprovados",T.green,r.pagos.length,<span style={{fontSize:14,fontWeight:800,color:T.green,fontFamily:"'JetBrains Mono'"}}>{fm(r.totalPago)}</span>,
         r.pagos.length?<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}><thead><tr><th style={th}>Data</th><th style={th}>Cliente</th><th style={th}>Plano</th><th style={th}>Cartão debitado</th><th style={Object.assign({},th,{textAlign:"right"})}>Valor</th></tr></thead>
           <tbody>{r.pagos.map(function(e){return <tr key={e.k}><td style={td}>{(e.semHora?cvVindiFmtDia(e.em):cvVindiFmtData(e.em))}</td><td style={td}><span style={{fontWeight:600}}>{e.cliente.nome||"—"}</span>{ficha(e)}</td><td style={Object.assign({},td,{color:T.t2})}>{e.plano||"—"}</td><td style={td}>{cvVindiCartao(e.cartao)}</td><td style={tdN}>{fm(e.valor||0)}</td></tr>})}</tbody></table></div>:vazio("Nenhum pagamento recebido neste mês até agora."),"cv-vindi-pagos")}
@@ -3529,7 +3643,7 @@ function cvExtrasPortal(c){
    Sem as séries, o benchmark some (célula em branco) — nunca um número inventado. */
 var CV_BENCH_URLS=[
   "https://raw.githubusercontent.com/courinvest67-eng/courinvest-hub/dados-benchmarks/benchmarks.json",
-  "benchmarks.json?v=591"
+  "benchmarks.json?v=592"
 ];
 var CV_BENCH_LS="cv_bench_series_v1";
 window._cvBenchSeries=window._cvBenchSeries||null;
@@ -16416,9 +16530,9 @@ function CD({client:cl,data:d,dispatch:dp,onBack:ob,taxasBCB,taxaBCBStatus,onRep
     var fv=cvClienteRelatorio(c);if(!fv)return false;
     /* v571: garante o familia-core.js desta versão antes de montar a família (um arquivo velho em
        cache do navegador junto com o index.html novo somava os ativos da família errado) */
-    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="591")&&!_recarregou&&typeof document!=="undefined"){
+    if(!(window.FamiliaCore&&window.FamiliaCore.VERSAO==="592")&&!_recarregou&&typeof document!=="undefined"){
       sReportHtml("<html><body style=\"font-family:sans-serif;padding:40px;color:#0A1628\">Gerando o relatório de "+fv.nome+"…</body></html>");
-      var _sc=document.createElement("script");_sc.src="familia-core.js?v=591&t="+Date.now();
+      var _sc=document.createElement("script");_sc.src="familia-core.js?v=592&t="+Date.now();
       _sc.onload=_sc.onerror=function(){gerarRelFamilia(tipo,true);};
       document.head.appendChild(_sc);return true;
     }
@@ -31513,7 +31627,7 @@ function FinanceiroView({data:d,dispatch:dp}){
         <div>{painelConciliacao(false)}</div>
       )}
 
-      {fTab==="vindi" && <VindiAoVivoView data={d}/>}
+      {fTab==="vindi" && <VindiAoVivoView data={d} dispatch={dp}/>}
 
       {fTab==="entradas" && (
         <Cd style={{padding:18}} hov={false}>
@@ -46988,6 +47102,17 @@ function cvMontarPreview(){
      _vr("ass_7002",{tipo:"assinatura_nova",evento:"subscription_created",em:_vd(Math.min(new Date().getDate(),8),"15:32"),cliente:{id:"v6",nome:"Fernanda Exemplo Souza",email:"fernanda@example.com"},valor:690,cartao:{bandeira:"MasterCard",final:"5521"},plano:"Gestão Financeira Família",assinaturaId:"7002"})
     ].forEach(function(r){_ve[r.k]=r});
     window._cvPreviewVindi.meses[_vMes]=_ve;
+    /* v592: mês anterior de EXEMPLO (para a previsão de entrada na conta PJ na virada do mês) */
+    var _vAnt=VindiCore.mesAnterior(_vMes),_va=function(n,h){return _vAnt+"-"+String(n).padStart(2,"0")+"T"+(h||"10:00")+":00-03:00"};
+    var _vp=function(k,o){var em=o.em;return Object.assign({k:k,data:em.slice(0,10),mes:_vAnt},o)};
+    var _vn={};
+    [_vp("pago_9101",{tipo:"pago",evento:"bill_paid",em:_va(12,"08:10"),cliente:{id:"v2",nome:"Carla Nunes",email:"carla.nunes@example.com"},valor:350,cartao:{bandeira:"Visa",final:"2201"},meio:"credit_card",plano:"Gestão Financeira",faturaId:"9101",cobrancaId:"8101"}),
+     _vp("pago_9102",{tipo:"pago",evento:"bill_paid",em:_va(20,"07:00"),cliente:{id:"v4",nome:"Bruno Lima",email:"bruno.lima@example.com"},valor:900,cartao:{bandeira:"Elo",final:"0077"},meio:"credit_card",plano:"Gestão Financeira",faturaId:"9102",cobrancaId:"8102"}),
+     _vp("pago_9103",{tipo:"pago",evento:"bill_paid",em:_va(27,"06:40"),cliente:{id:"v3",nome:"Ana Martins",email:"ana.martins@example.com"},valor:500,cartao:{bandeira:"Visa",final:"4410"},meio:"credit_card",plano:"Consultoria",faturaId:"9103",cobrancaId:"8103"}),
+     _vp("pago_9104",{tipo:"pago",evento:"bill_paid",em:_va(30,"06:15"),cliente:{id:"v6",nome:"Fernanda Exemplo Souza",email:"fernanda@example.com"},valor:690,cartao:{bandeira:"MasterCard",final:"5521"},meio:"credit_card",plano:"Gestão Financeira Família",faturaId:"9104",cobrancaId:"8104"}),
+     _vp("pago_9105",{tipo:"pago",evento:"bill_paid",em:_va(15,"11:00"),cliente:{id:"v7",nome:"Diego Exemplo",email:"diego@example.com"},valor:250,cartao:null,meio:"pix",plano:"Consultoria",faturaId:"9105",cobrancaId:"8105"})
+    ].forEach(function(r){_vn[r.k]=r});
+    window._cvPreviewVindi.meses[_vAnt]=_vn;
   }
   window._cvPreviewAvulsos=[{id:"av_joao",tipo:"avulso",nome:"João Avulso",email:"joao.avulso@example.com",valorRelatorio:650,faturamento:[{id:"av_joao_2025",anoBase:2025,geradoEm:dia(8)+"T12:00:00.000Z",valor:650}]}];
   window._cvPreviewRelatorios=[];
@@ -48379,7 +48504,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 (function(){
   if(!('serviceWorker' in navigator)) return;
 
-  var SW_VERSION = '591'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
+  var SW_VERSION = '592'; if(typeof CV_VERSAO==='string'&&CV_VERSAO) SW_VERSION=CV_VERSAO;
   var CACHE_NAME = 'courinvest-v' + SW_VERSION;
 
   var swCode = [
